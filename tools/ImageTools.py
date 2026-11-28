@@ -1,18 +1,29 @@
-"""Narzędzia inspekcji załączników (#51) - dostęp ID-based, bez ścieżek z dysku u modelu.
+"""Narzędzia załączników obrazów (#51, #70) - dostęp ID-based, bez ścieżek z dysku u modelu.
 
 Model nie "otwiera" plików: narzędzia operują wyłącznie na ID załącznika z bieżącego
 czatu, a zakres sesji (chat_id + AttachmentStore) ustawia AgentFlow przed wykonaniem
 tool callu. Zwracane metadane (id, nazwa, MIME, wymiary, rozmiar) NIGDY nie zawierają
 ścieżki ani katalogu store - to twarde wymaganie #51.
 
-Edycyjne operacje (crop_image, resize_image) i OCR (extract_text_ocr) pozostają
-follow-upami zgodnie z checklistem #51.
+Edycja (#70): crop_image i resize_image zapisują wynik jako NOWY załącznik tego samego
+czatu - oryginał zostaje nietknięty. Oba mają etykietę ryzyka "write", więc przechodzą
+przez politykę zgód (#53); przy odmowie funkcja nie jest wywoływana i plik nie powstaje.
+
+OCR (extract_text_ocr) pozostaje follow-upem zgodnie z checklistem #51.
 """
 from __future__ import annotations
 
+import io
 from typing import Any, Dict, Optional, Tuple
 
-from core.Attachments import SEND_MAX_SIDE, AttachmentError  # noqa: F401
+from PIL import Image
+
+from core.Attachments import (  # noqa: F401
+    ALLOWED_FORMATS,
+    MAX_PIXELS,
+    SEND_MAX_SIDE,
+    AttachmentError,
+)
 from handlers.ToolHandle import ToolHandle, current_tool_session
 
 # list_attachments zwraca najwyżej tyle pozycji - wynik trafia w kontekst modelu.
@@ -137,6 +148,157 @@ def list_attachments() -> Dict[str, Any]:
     }
 
 
+# ------------------------------------------------------------ edycja (#70)
+# Format wyniku = format źródła; GIF zapisujemy jako PNG (jedna klatka, bez
+# kwantyzacji palety przy skalowaniu), co jest jawnie zgłaszane w wyniku.
+_OUTPUT_FORMAT_FOR = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP", "image/gif": "PNG"}
+JPEG_QUALITY = 95
+
+
+def _int_param(name: str, value: Any, *, minimum: int) -> int:
+    """Liczba całkowita >= minimum. Ułamki i bool odrzucamy - zero cichego zaokrąglania (#70)."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} musi być liczbą całkowitą.")
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.lstrip("-").isdigit():
+            raise ValueError(f"{name} musi być liczbą całkowitą.")
+        value = int(text)
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(f"{name} musi być liczbą całkowitą (otrzymano {value}).")
+        value = int(value)
+    elif not isinstance(value, int):
+        raise ValueError(f"{name} musi być liczbą całkowitą.")
+    if value < minimum:
+        raise ValueError(f"{name} musi być >= {minimum} (otrzymano {value}).")
+    return value
+
+
+def _load_source(attachment_id: Any):
+    """Zwraca (store, chat_id, attachment, bytes) albo słownik błędu."""
+    store, chat_id, _ = _session_scope()
+    if store is None or chat_id is None:
+        return _failure(
+            "Załączniki nie są dostępne w tej sesji agenta (brak przypisanego czatu)."
+        )
+    identifier = attachment_id.strip() if isinstance(attachment_id, str) else ""
+    if not identifier:
+        return _failure("attachment_id jest wymagane (ID z list_attachments).")
+    try:
+        attachment = store.get(chat_id, identifier)
+        data = store.read_bytes(chat_id, identifier)
+    except (AttachmentError, OSError):
+        return _failure("Nie znaleziono załącznika w bieżącym czacie.")
+    if attachment.mime not in _OUTPUT_FORMAT_FOR:
+        return _failure("Nieobsługiwany format obrazu.")
+    return store, chat_id, attachment, data
+
+
+def _derived_name(source_name: str, suffix: str, extension: str) -> str:
+    stem = (source_name or "obraz").rsplit(".", 1)[0] or "obraz"
+    return f"{stem}-{suffix}.{extension}"
+
+
+def _save_result(store, chat_id, source, image, suffix: str, operation: str) -> Dict[str, Any]:
+    """Koduje obraz i zapisuje jako nowy załącznik czatu; oryginał nie jest modyfikowany."""
+    output_format = _OUTPUT_FORMAT_FOR[source.mime]
+    buffer = io.BytesIO()
+    if output_format == "JPEG":
+        image.convert("RGB").save(buffer, format="JPEG", quality=JPEG_QUALITY)
+    else:
+        if output_format == "PNG" and image.mode not in ("1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16"):
+            image = image.convert("RGBA")
+        image.save(buffer, format=output_format)
+    extension = ALLOWED_FORMATS[output_format][1]
+    try:
+        created = store.save(
+            buffer.getvalue(),
+            name=_derived_name(source.name, suffix, extension),
+            chat_id=chat_id,
+        )
+    except AttachmentError as error:
+        # Limity bajtów/pikseli z Attachments (validate_image) - komunikat bez ścieżek.
+        return _failure(f"Nie zapisano wyniku: {error}")
+    result = _record(created)
+    result["source_attachment_id"] = source.id
+    result["operation"] = operation
+    if source.mime == "image/gif":
+        result["note"] = "Źródło GIF zapisano jako PNG (tylko pierwsza klatka)."
+    return {"success": True, **result}
+
+
+def resize_image(attachment_id: str = "", width: Any = None, height: Any = None) -> Dict[str, Any]:
+    """Tworzy nowy załącznik ze zmienionym rozmiarem obrazu (dokładnie width x height px).
+
+    Oryginał pozostaje bez zmian. Wymiary muszą być dodatnimi liczbami całkowitymi,
+    a wynik mieścić się w limicie pikseli i bajtów załączników.
+    """
+    try:
+        target_width = _int_param("width", width, minimum=1)
+        target_height = _int_param("height", height, minimum=1)
+    except ValueError as error:
+        return _failure(str(error))
+    if target_width * target_height > MAX_PIXELS:
+        return _failure(
+            f"Wynik {target_width}x{target_height} przekracza limit {MAX_PIXELS} pikseli."
+        )
+    loaded = _load_source(attachment_id)
+    if isinstance(loaded, dict):
+        return loaded
+    store, chat_id, source, data = loaded
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        if image.mode in ("1", "P"):
+            image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+        resized = image.resize((target_width, target_height), Image.Resampling.LANCZOS)
+    return _save_result(
+        store, chat_id, source, resized,
+        suffix=f"{target_width}x{target_height}", operation="resize",
+    )
+
+
+def crop_image(
+    attachment_id: str = "",
+    left: Any = None,
+    top: Any = None,
+    right: Any = None,
+    bottom: Any = None,
+) -> Dict[str, Any]:
+    """Tworzy nowy załącznik z prostokątem (left, top, right, bottom) obrazu.
+
+    Współrzędne w pikselach od lewego górnego rogu; right i bottom są wyłączne,
+    więc wynik ma (right - left) x (bottom - top) px. Prostokąt musi mieścić się
+    w obrazie - nic nie jest po cichu przycinane do granic.
+    """
+    try:
+        box = tuple(
+            _int_param(name, value, minimum=0)
+            for name, value in (("left", left), ("top", top), ("right", right), ("bottom", bottom))
+        )
+    except ValueError as error:
+        return _failure(str(error))
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return _failure("Musi być left < right oraz top < bottom.")
+    loaded = _load_source(attachment_id)
+    if isinstance(loaded, dict):
+        return loaded
+    store, chat_id, source, data = loaded
+    if x1 > source.width or y1 > source.height:
+        return _failure(
+            f"Prostokąt ({x0}, {y0}, {x1}, {y1}) wychodzi poza obraz "
+            f"{source.width}x{source.height} px."
+        )
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        cropped = image.crop(box)
+    return _save_result(
+        store, chat_id, source, cropped,
+        suffix=f"crop-{x0}-{y0}-{x1}-{y1}", operation="crop",
+    )
+
+
 IMAGE_TOOL_DEFINITIONS: list = [
     {
         "name": "inspect_image",
@@ -174,11 +336,54 @@ IMAGE_TOOL_DEFINITIONS: list = [
         "properties": {},
         "required": [],
     },
+    {
+        "name": "resize_image",
+        "description": (
+            "Resizes an image attachment of the CURRENT chat to exactly width x height "
+            "pixels and saves the result as a NEW attachment (the original is kept). "
+            "Returns the new attachment id, mime type and dimensions. To keep the aspect "
+            "ratio, compute height from the original size (see inspect_image)."
+        ),
+        "properties": {
+            "attachment_id": {
+                "type": "string",
+                "description": "32-character hex attachment id from this chat (see list_attachments).",
+            },
+            "width": {"type": "integer", "description": "Target width in pixels (positive integer)."},
+            "height": {"type": "integer", "description": "Target height in pixels (positive integer)."},
+        },
+        "required": ["attachment_id", "width", "height"],
+        "risk": ("write",),
+    },
+    {
+        "name": "crop_image",
+        "description": (
+            "Crops an image attachment of the CURRENT chat to the rectangle "
+            "(left, top, right, bottom) and saves the result as a NEW attachment (the "
+            "original is kept). Coordinates are pixels from the top-left corner; right "
+            "and bottom are exclusive, so the result is (right-left) x (bottom-top) px. "
+            "The rectangle must lie inside the image."
+        ),
+        "properties": {
+            "attachment_id": {
+                "type": "string",
+                "description": "32-character hex attachment id from this chat (see list_attachments).",
+            },
+            "left": {"type": "integer", "description": "Left edge in pixels (inclusive, >= 0)."},
+            "top": {"type": "integer", "description": "Top edge in pixels (inclusive, >= 0)."},
+            "right": {"type": "integer", "description": "Right edge in pixels (exclusive, <= image width)."},
+            "bottom": {"type": "integer", "description": "Bottom edge in pixels (exclusive, <= image height)."},
+        },
+        "required": ["attachment_id", "left", "top", "right", "bottom"],
+        "risk": ("write",),
+    },
 ]
 
 AVAILABLE_IMAGE_TOOLS = {
     "inspect_image": inspect_image,
     "list_attachments": list_attachments,
+    "resize_image": resize_image,
+    "crop_image": crop_image,
 }
 
 
