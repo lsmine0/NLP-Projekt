@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from types import SimpleNamespace as NS
 
@@ -228,7 +229,7 @@ def test_question_endpoint_option_and_custom_answer(tmp_path):
         runtime.close()
 
 
-def test_webgui_streams_search_web_approval_and_drops_extra_args(tmp_path):
+def test_webgui_streams_search_web_approval_and_drops_extra_args(tmp_path, monkeypatch):
     config = RuntimeConfig(
         data_dir=tmp_path / "data", workspace=tmp_path,
         model="test-model", api_key="private-secret",
@@ -248,29 +249,39 @@ def test_webgui_streams_search_web_approval_and_drops_extra_args(tmp_path):
 
     runtime = build_api_runtime(config, provider_factory=make)
     app = create_app(runtime=runtime)
+
+    # TestClient (Starlette) uruchamia aplikację do końca, zanim odda odpowiedź,
+    # więc zdarzenia approval_required nie da się odczytać w trakcie strumienia.
+    # Odmowę wysyłamy z osobnego wątku tuż po rejestracji zgody - tak jak zrobiłby
+    # to użytkownik w GUI, podczas gdy agent czeka na decyzję.
+    broker = runtime.interaction_broker
+    register_approval = broker.register_approval
+    resolved = []
+
+    def register_and_deny(**kwargs):
+        pending = register_approval(**kwargs)
+        threading.Timer(
+            0.2, lambda: resolved.append(broker.resolve_approval(pending.id, "deny"))
+        ).start()
+        return pending
+
+    monkeypatch.setattr(broker, "register_approval", register_and_deny)
     try:
         with TestClient(app) as client:
-            with client.stream(
-                "POST", "/api/chat", json={"message": "aktualna cena dolara"}
-            ) as response:
-                assert response.status_code == 200
-                events = []
-                for line in response.iter_lines():
-                    if not line:
-                        continue
-                    event = json.loads(line)
-                    events.append(event)
-                    if event.get("type") == "approval_required":
-                        assert event["tool"] == "search_web"
-                        assert event["arguments"]["query"] == "kurs dolara"
-                        assert "region" not in event["arguments"]
-                        assert runtime.interaction_broker.resolve_approval(
-                            event["id"], "deny"
-                        ).ok
-                    if event.get("type") == "done":
-                        break
-        assert any(e["type"] == "tool_result" and e["status"] == "denied" for e in events)
+            started = time.monotonic()
+            response = client.post("/api/chat", json={"message": "aktualna cena dolara"})
+            assert response.status_code == 200
+            events = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+        assert time.monotonic() - started < 30, "agent czekał na zgodę aż do timeoutu"
+        assert len(resolved) == 1 and resolved[0].ok
+        approval = next(e for e in events if e["type"] == "approval_required")
+        assert approval["tool"] == "search_web"
+        assert approval["arguments"]["query"] == "kurs dolara"
+        assert "region" not in approval["arguments"]
+        denied = next(e for e in events if e["type"] == "tool_result")
+        assert denied["status"] == "denied" and denied["code"] == "user_denied"
         assert any(e["type"] == "token" and "Nie mam zgody" in e["text"] for e in events)
+        assert events[-1]["type"] == "done"
     finally:
         runtime.close()
 
