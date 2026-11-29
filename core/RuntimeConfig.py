@@ -17,6 +17,8 @@ class RuntimeConfig:
     data_dir: Path = field(default_factory=lambda: Path('data'))
     provider_name: str = 'ollama'
     approval_timeout: float = 300.0
+    applications_config: Path | None = None
+    mcp_config: Path | None = None
 
     def __post_init__(self):
         parsed = urlsplit(self.endpoint)
@@ -65,4 +67,6 @@ class RuntimeConfig:
             data_dir=Path(env.get('CHAT_DATA_DIR') or Path(__file__).resolve().parents[1] / 'data'),
             provider_name=provider_name or env.get('NLP_PROVIDER', 'ollama'),
             approval_timeout=float(env.get('NLP_APPROVAL_TIMEOUT', '300')),
+            applications_config=Path(env['NLP_APPLICATIONS_CONFIG']).expanduser().resolve() if env.get('NLP_APPLICATIONS_CONFIG') else None,
+            mcp_config=Path(env['NLP_MCP_CONFIG']).expanduser().resolve() if env.get('NLP_MCP_CONFIG') else None,
         )

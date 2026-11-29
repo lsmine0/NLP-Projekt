@@ -19,6 +19,7 @@ from handlers.MCPSchema import exposed_tool_name, sanitize_tool_input_schema
 from handlers.MCPRuntime import (
     MCPConfigError,
     MCPConnectionError,
+    MCPTimeout,
     MCPRuntime,
     MCPToolError,
 )
@@ -240,6 +241,7 @@ class MCPHandle:
         self._exposed: dict[str, tuple[str, str]] = {}
         self._lock = threading.RLock()
         self._started = False
+        self._needs_reconnect: set[str] = set()
 
     # ------------------------------------------------------------------
     # Start / close
@@ -451,27 +453,24 @@ class MCPHandle:
                 "przez politykę."
             )
 
-        for attempt in range(2):
-            try:
-                result = self._runtime.call_tool(
-                    server_name,
-                    remote_name,
-                    arguments,
-                    config.timeout_s,
-                )
-                return self._normalize_result(server_name, remote_name, result)
-            except MCPConnectionError as exc:
-                if attempt == 1:
-                    raise
-                Logger.printWarning(
-                    f"MCP '{server_name}' zerwał połączenie ({exc}); "
-                    "próbuję połączyć ponownie."
-                )
+        # Reconnect only before a NEW explicit call. A lost response may follow
+        # a successful write: replaying the same call can duplicate the action.
+        with self._lock:
+            if server_name in self._needs_reconnect:
                 self._reconnect(server_name, config)
-
-        raise MCPConnectionError(
-            f"Nie udało się wywołać narzędzia MCP '{server_name}/{remote_name}'."
-        )
+                self._needs_reconnect.discard(server_name)
+        try:
+            result = self._runtime.call_tool(
+                server_name, remote_name, arguments, config.timeout_s,
+            )
+            return self._normalize_result(server_name, remote_name, result)
+        except (MCPConnectionError, MCPTimeout):
+            with self._lock:
+                self._needs_reconnect.add(server_name)
+            raise MCPConnectionError(
+                "Połączenie MCP przerwane lub przekroczono limit czasu. Wynik operacji jest nieznany; "
+                "nie ponawiaj automatycznie działań zmieniających dane."
+            ) from None
 
     def _reconnect(self, name: str, config: MCPServerConfig) -> None:
         with self._lock:

@@ -641,6 +641,18 @@ class ToolHandle:
             )
 
         normalized = dict(arguments)
+        # Application adapters validate their declared schema before consent.
+        # The hook comes from trusted host registration, never model arguments.
+        validator = getattr(function, "validate_arguments", None)
+        if spec.source == "application" and callable(validator):
+            try:
+                validator(normalized)
+            except (ValueError, TypeError):
+                return PreparedToolCall(
+                    name=name, arguments={}, spec=spec, policy="deny",
+                    denial={"code": "invalid_arguments",
+                            "message": "Nieprawidłowe argumenty integracji aplikacji."},
+                )
         signature = inspect.signature(function)
         has_var_kwargs = any(
             parameter.kind == inspect.Parameter.VAR_KEYWORD

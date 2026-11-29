@@ -1572,7 +1572,7 @@
             source.className = "tool-source";
             source.textContent = item.source === "mcp"
                 ? `MCP · ${item.server || "serwer"}`
-                : "narzędzie";
+                : (item.source === "application" ? `Aplikacja · ${item.server || "zewnętrzna"}` : "narzędzie");
             badge.append(source);
 
             (Array.isArray(item.risk) ? item.risk : []).forEach((label) => badge.append(riskChip(label)));
@@ -1649,7 +1649,7 @@
             tool.className = "approval-inline-tool";
             tool.textContent = event.source === "mcp"
                 ? `${event.tool} (MCP · ${event.server || "serwer"})`
-                : event.tool;
+                : (event.description || event.tool);
             card.append(tool);
 
             const risk = document.createElement("div");
@@ -1681,7 +1681,8 @@
             session.className = "btn-danger";
             session.textContent = "Zezwól w sesji";
             session.addEventListener("click", () => resolveApproval("allow_session"));
-            actions.append(deny, once, session);
+            actions.append(deny, once);
+            if (event.allow_session !== false) actions.append(session);
             card.append(actions);
 
             bubble.append(card);
@@ -1705,10 +1706,11 @@
                 console.error("Brak elementu modalnego zgody; pozostaje karta inline.");
                 return;
             }
+            $("approval-session").hidden = event.allow_session === false;
             $("approval-title").textContent = "Zgoda na narzędzie";
             $("approval-tool").textContent = event.source === "mcp"
                 ? `${event.tool} (MCP · ${event.server || "serwer"})`
-                : event.tool;
+                : (event.description || event.tool);
             fillRiskChips($("approval-risk"), risk);
             const args = event.arguments && Object.keys(event.arguments).length
                 ? JSON.stringify(event.arguments, null, 2)
@@ -2924,7 +2926,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 const effective = tool.policy ? ` · obecnie: ${tool.policy}` : "";
                 source.textContent = (tool.source === "mcp"
                     ? `MCP · ${tool.server || "serwer"}`
-                    : "narzędzie") + effective;
+                    : (tool.source === "application" ? `Aplikacja · ${tool.server || "zewnętrzna"}` : "narzędzie")) + effective;
                 meta.append(name, source);
                 row.append(meta);
                 (tool.risk || []).forEach((label) => row.append(riskChip(label)));

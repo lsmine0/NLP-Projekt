@@ -27,7 +27,7 @@ DEFAULT_RISK_POLICIES: dict[str, str] = {
     "external": "ask",
 }
 
-TOOL_KINDS = ("tool", "user_question")
+TOOL_KINDS = ("tool", "user_question", "application_action")
 
 _SENSITIVE_KEY_RE = re.compile(
     r"(?:api[_-]?key|token|secret|password|passwd|authorization|cookie|"
@@ -304,7 +304,7 @@ class ToolSpec:
     def __post_init__(self) -> None:
         if self.kind not in TOOL_KINDS:
             raise ValueError(f"Unknown tool kind '{self.kind}'.")
-        if self.source not in ("builtin", "mcp"):
+        if self.source not in ("builtin", "mcp", "application"):
             raise ValueError(f"Unknown tool source '{self.source}'.")
         object.__setattr__(self, "risk", normalize_risk(self.risk))
         object.__setattr__(
