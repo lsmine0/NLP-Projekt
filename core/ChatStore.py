@@ -32,12 +32,12 @@ EXPORT_FORMATS: dict[str, str] = {
 _THINK_BLOCK_RE = re.compile(r"<think\b[^>]*>[\s\S]*?</think\s*>", re.IGNORECASE)
 _THINK_OPEN_RE = re.compile(r"<think\b[^>]*>[\s\S]*\Z", re.IGNORECASE)
 _THINK_CLOSE_STRAY_RE = re.compile(r"</think\s*>", re.IGNORECASE)
-_STOPPED_TAG_RE = re.compile(r"<stopped\s*/?>", re.IGNORECASE)
+_STOPPED_TAG_RE = re.compile(r"<stopped\b[^>]*?/?>", re.IGNORECASE)
 _ROLE_LABELS: dict[str, str] = {
     "user": "Użytkownik",
     "assistant": "Asystent",
 }
-_INTERRUPTED_TEXT = "Odpowiedź została przerwana przez użytkownika"
+_INTERRUPTED_TEXT = "Odpowiedź została przerwana"
 
 
 @dataclass(frozen=True)
@@ -303,6 +303,38 @@ class ChatStore:
         _write_json(self._path(chat_id), chat)
         return chat
 
+    def rewind_for_retry(self, chat_id: str) -> dict:
+        """Usuń przerwaną odpowiedź i zwróć poprzednią wiadomość użytkownika.
+
+        Retry nie dopisuje drugiej wiadomości użytkownika: ponownie używa
+        ostatniego promptu i jego załączników. Przerwany assistant (z
+        ``<stopped/>`` albo pusty) jest usuwany z historii.
+        """
+
+        chat = self.get(chat_id)
+        messages = chat["messages"]
+        changed = False
+        if messages and messages[-1].get("role") == "assistant":
+            content = str(messages[-1].get("content") or "")
+            if _STOPPED_TAG_RE.search(content) or not content.strip():
+                messages.pop()
+                changed = True
+            else:
+                raise ValueError("Ostatnia odpowiedź nie jest przerwana.")
+        last_user = next(
+            (message for message in reversed(messages) if message.get("role") == "user"),
+            None,
+        )
+        if last_user is None:
+            raise ValueError("Brak wiadomości użytkownika do ponowienia.")
+        if changed:
+            chat["updated_at"] = _now()
+            _write_json(self._path(chat_id), chat)
+        return {
+            "content": str(last_user.get("content") or ""),
+            "attachments": list(last_user.get("attachments") or []),
+        }
+
     def replace_last_mermaid_source(
         self, chat_id: str, original_source: str, corrected_source: str
     ) -> bool:
@@ -380,6 +412,12 @@ class SettingsStore:
             "show_history": True,
             "tool_policies": {},
             "tool_risk_policies": {},
+            "max_response_tokens": 0,
+            "response_timeout": 300,
+            "stream_idle_timeout": 30,
+            "tool_timeout": 10,
+            "allowed_directories": [],
+            "outside_read_policy": "ask",
         }
 
     def get(self) -> dict:

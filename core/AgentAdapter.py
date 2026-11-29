@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 _THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 _THINK_OPEN_RE = re.compile(r"<think>.*\Z", re.DOTALL)
+_STOPPED_TAG_RE = re.compile(r"<stopped\b[^>]*?/?>", re.IGNORECASE)
 _MERMAID_REQUEST_RE = re.compile(r"\b(?:mermaid|flowchart|diagram\w*)\b", re.IGNORECASE)
 _DIAGRAM_CREATION_RE = re.compile(
     r"^\s*(?:(?:please|can you|could you|would you)\s+)?"
@@ -92,6 +93,10 @@ class OllamaAgent(AgentBase):
         chat_id: str | None = None,
         interaction_broker=None,
         audit_log=None,
+        max_response_tokens: int = 0,
+        response_timeout: float = 300.0,
+        stream_idle_timeout: float = 30.0,
+        tool_timeout: float | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.model = model
@@ -110,6 +115,10 @@ class OllamaAgent(AgentBase):
             provider=provider,
             interaction_broker=interaction_broker,
             audit_log=audit_log,
+            max_response_tokens=max_response_tokens,
+            response_timeout=response_timeout,
+            stream_idle_timeout=stream_idle_timeout,
+            tool_timeout=tool_timeout,
         )
         self.handler: ModelProvider = self.flow.ollama
         self.history: list[dict] = self.flow.context
@@ -221,7 +230,8 @@ class OllamaAgent(AgentBase):
                 continue
             content = message.get("content", "")
             if role == "assistant":
-                content = _THINK_OPEN_RE.sub("", _THINK_RE.sub("", content)).strip()
+                content = _THINK_OPEN_RE.sub("", _THINK_RE.sub("", content))
+                content = _STOPPED_TAG_RE.sub("", content).strip()
                 if not content:
                     continue
             self.flow.context.append(ContextHandle.Create(content, role))
@@ -497,12 +507,24 @@ def create_agent(
         "audit_log": audit_log,
         **({"provider": provider} if provider is not None else {}),
     }
+    # Przekazujemy limity tylko, gdy caller je podał. Dzięki temu stare
+    # atrapy/agenty o węższym __init__ nadal działają bez zmian.
+    limits = {}
+    if "max_response_tokens" in settings:
+        limits["max_response_tokens"] = int(settings.get("max_response_tokens") or 0)
+    if "response_timeout" in settings:
+        limits["response_timeout"] = float(settings["response_timeout"])
+    if "stream_idle_timeout" in settings:
+        limits["stream_idle_timeout"] = float(settings["stream_idle_timeout"])
+    if settings.get("tool_timeout") is not None:
+        limits["tool_timeout"] = float(settings["tool_timeout"])
     return OllamaAgent(
         settings["ollama_endpoint"],
         settings["ollama_model"],
         system_prompt=system_prompt,
         tool_handle=tool_handle,
         **{key: value for key, value in optional.items() if value is not None},
+        **limits,
     )
 
 

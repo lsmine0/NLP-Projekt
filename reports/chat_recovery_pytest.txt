@@ -1,0 +1,47 @@
+/home/w7k/dev/NLP-Projekt/.venv/lib64/python3.14/site-packages/pytest_asyncio/plugin.py:300: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.14.8, pytest-9.2.0, pluggy-1.7.0 -- /home/w7k/dev/NLP-Projekt/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/w7k/dev/NLP-Projekt
+plugins: anyio-4.16.0, asyncio-1.4.1.post1
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 24 items
+
+tests/test_chat_recovery.py::test_disabled_provider_reports_error_and_recovers PASSED [  4%]
+tests/test_chat_recovery.py::test_silent_stream_times_out_and_next_turn_works PASSED [  8%]
+tests/test_chat_recovery.py::test_broken_stream_keeps_partial_and_next_turn_works PASSED [ 12%]
+tests/test_chat_recovery.py::test_empty_stream_reports_no_answer_instead_of_silence PASSED [ 16%]
+tests/test_chat_recovery.py::test_length_finish_reason_warns_and_keeps_answer PASSED [ 20%]
+tests/test_chat_recovery.py::test_approval_timeout_denies_tool_and_allows_next_turn PASSED [ 25%]
+tests/test_chat_recovery.py::test_late_tool_worker_does_not_block_or_corrupt_context PASSED [ 29%]
+tests/test_chat_recovery.py::test_runtime_config_reads_response_limits_from_env_and_settings PASSED [ 33%]
+tests/test_chat_recovery.py::test_settings_reject_invalid_response_limits PASSED [ 37%]
+tests/test_chat_recovery.py::test_api_timeout_ends_stream_and_second_message_works PASSED [ 41%]
+tests/test_chat_recovery.py::test_api_retry_reuses_user_message_and_removes_stopped_answer PASSED [ 45%]
+tests/test_chat_recovery.py::test_api_retry_rejects_a_completed_last_answer PASSED [ 50%]
+tests/test_chat_recovery.py::test_webgui_watchdog_unblocks_hung_agent_and_new_session_works PASSED [ 54%]
+tests/test_chat_recovery.py::test_cli_timeout_returns_to_prompt_and_persists_stopped PASSED [ 58%]
+tests/test_chat_recovery.py::test_load_history_strips_interrupted_marker PASSED [ 62%]
+tests/test_path_scopes.py::test_read_outside_workspace_requires_approval PASSED [ 66%]
+tests/test_path_scopes.py::test_read_outside_workspace_can_be_allowed_or_denied PASSED [ 70%]
+tests/test_path_scopes.py::test_write_outside_allowed_directories_is_denied PASSED [ 75%]
+tests/test_path_scopes.py::test_edit_file_can_write_in_added_directory PASSED [ 79%]
+tests/test_path_scopes.py::test_move_file_can_read_source_outside_but_writes_only_inside PASSED [ 83%]
+tests/test_path_scopes.py::test_protected_app_data_cannot_be_read_even_when_outside_reads_allowed PASSED [ 87%]
+tests/test_path_scopes.py::test_runtime_config_merges_allowed_directories_and_read_policy PASSED [ 91%]
+tests/test_path_scopes.py::test_settings_update_applies_directories_to_live_tool_handle PASSED [ 95%]
+tests/test_path_scopes.py::test_settings_reject_directory_changes_when_env_owns_the_list PASSED [100%]
+
+============================== 24 passed in 2.20s ==============================
+/home/w7k/dev/NLP-Projekt/.venv/lib64/python3.14/site-packages/pytest_asyncio/plugin.py:300: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 31%]
+........................................................................ [ 62%]
+..................................................ss.................... [ 94%]
+.............                                                            [100%]
+227 passed, 2 skipped in 13.64s
