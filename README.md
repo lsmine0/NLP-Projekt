@@ -179,3 +179,15 @@ python -m pytest tests -q
 ```
 
 Testy headless używają atrapy providera i rzeczywistej pętli AgentFlow oraz ASGI/TestClient. Nie wymagają działającej Ollamy ani bibliotek audio. Testują m.in. lifespan, zamykanie, dwie niezależne aplikacje, niedostępny model, ochronę sekretów, timeout adaptera, workspace i import bez opcjonalnych bibliotek GUI/audio.
+
+## Integracje aplikacji (#71)
+
+Konfigurowalne adaptery aplikacji współpracują z obecnym agentem i zgodami.
+Pierwsza integracja: odczyt GitHub Issues i opcjonalne tworzenie po zatwierdzeniu.
+Konfiguracja bez sekretów: `config/applications.example.json`; aktywacja przez
+`NLP_APPLICATIONS_CONFIG`. MCP pozostaje dostępne przez istniejący mechanizm,
+również opcjonalnie w API przez `NLP_MCP_CONFIG`.
+
+[Instrukcja uruchomienia i dodania aplikacji](docs/INTEGRATIONS.md) ·
+[Wyniki sprawdzenia i ograniczenia](reports/INTEGRATIONS_VALIDATION.md) ·
+[Rzeczywista demonstracja JSON](reports/integration_demo.json)

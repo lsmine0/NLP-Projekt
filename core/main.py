@@ -44,6 +44,7 @@ from core.RuntimeConfig import RuntimeConfig
 from core.ModelProvider import ModelProvider, create_provider
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
+from integrations.registry import build_applications
 
 
 class StartupError(RuntimeError):
@@ -93,6 +94,7 @@ class AppRuntime:
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
+    application_registry: Any = None
 
     @property
     def settings(self) -> dict:
@@ -111,6 +113,8 @@ class AppRuntime:
                 except Exception:
                     pass
         self.providers.clear()
+        if self.application_registry is not None:
+            self.application_registry.close()
         for audio_component in (self.tts, self.stt):
             for method_name in ("close", "stop"):
                 method = getattr(audio_component, method_name, None)
@@ -177,6 +181,8 @@ def _protected_tool_paths(
     return [
         settings_store.path,
         mcp_path,
+        *([config.applications_config] if config.applications_config else []),
+        *([config.mcp_config] if config.mcp_config else []),
         config.data_dir / "audit",
         config.data_dir / "logs",
         config.data_dir / "chats",
@@ -391,11 +397,13 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         return provider
 
     provider = provider_factory(settings)
+    application_registry = None
     mcp_handle = None
     provider_warning: str | None = None
     try:
+        application_registry = build_applications(tool_handle, config.applications_config)
         mcp_handle = build_mcp(tool_handle, settings_store,
-                               config_path=args.mcp_config, enabled=not args.no_mcp)
+                               config_path=args.mcp_config or config.mcp_config, enabled=not args.no_mcp)
         if args.cli or args.benchmark:
             try:
                 names = [m.id for m in provider.GetModels()]
@@ -434,7 +442,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
                             Logger.printWarning(msg)
         stt, tts = build_audio(no_audio=args.no_audio, settings=settings)
     except Exception:
-        for component in [provider, mcp_handle]:
+        for component in [provider, mcp_handle, application_registry]:
             close = getattr(component, 'close', None)
             if callable(close):
                 close()
@@ -461,12 +469,12 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         providers=providers, mcp_clients=[mcp_handle] if mcp_handle is not None else [],
         attachment_store=attachment_store,
         interaction_broker=interaction_broker, audit_log=audit_log,
-        provider_warning=provider_warning,
+        provider_warning=provider_warning, application_registry=application_registry,
     )
 
 
 def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
-    """Headless defaults: no audio, no MCP, no model/network calls on construction."""
+    """Headless: no audio/network by default; integrations/MCP require explicit config."""
     if config is None:
         initial = RuntimeConfig.from_env()
         config = RuntimeConfig.from_env(SettingsStore(initial.data_dir / "settings.json").get())
@@ -501,7 +509,12 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
         return p
 
     primary = factory(settings_store.get())
+    application_registry = None
+    mcp_handle = None
     try:
+        application_registry = build_applications(tools, config.applications_config)
+        if config.mcp_config is not None:
+            mcp_handle = build_mcp(tools, settings_store, config_path=config.mcp_config)
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
             settings = dict(settings, ollama_endpoint=config.endpoint,
@@ -518,8 +531,14 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           agent_factory=agent_factory, audio_enabled=False,
                           attachment_store=attachment_store,
                           config=config, provider_factory=factory, providers=providers, config_locked=True,
-                          interaction_broker=interaction_broker, audit_log=audit_log)
+                          interaction_broker=interaction_broker, audit_log=audit_log,
+                          application_registry=application_registry,
+                          mcp_clients=[mcp_handle] if mcp_handle is not None else [])
     except Exception:
+        if application_registry is not None:
+            application_registry.close()
+        if mcp_handle is not None:
+            mcp_handle.close()
         primary.close()
         interaction_broker.close()
         audit_log.close()
