@@ -20,6 +20,57 @@ from tools.MetaTools import register_meta_tools
 from tools.ToolBuilder import build_tools
 
 
+def test_provider_errors_are_reported_with_actionable_categories() -> None:
+    from core.AgentAdapter import _format_provider_error
+
+    class StatusError(Exception):
+        status_code = 503
+
+    assert "timeout" in _format_provider_error(TimeoutError()).lower()
+    assert "niedostępny" in _format_provider_error(StatusError()).lower()
+
+
+def test_mermaid_accepts_direct_model_source_as_fallback() -> None:
+    from types import SimpleNamespace
+
+    from core.AgentAdapter import OllamaAgent
+
+    tools = ToolHandle()
+
+    class FakeProvider:
+        model = "test-model"
+        ToolsHandle = tools
+
+        def ChatNoTools(self, messages, **kwargs):
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=(
+                                "```text\n"
+                                "flowchart TD\n"
+                                "A[Browser] --> B[Server]\n"
+                                "```"
+                            )
+                        )
+                    )
+                ]
+            )
+
+    agent = OllamaAgent(
+        "http://localhost:11434/v1",
+        "test-model",
+        system_prompt="",
+        tool_handle=tools,
+        provider=FakeProvider(),
+    )
+    events = list(agent.stream("Create a flowchart for browser and server."))
+
+    assert len(events) == 1
+    assert events[0]["type"] == "token"
+    assert "flowchart TD" in events[0]["text"]
+
+
 def test_tool_prompt_never_lists_registered_tools() -> None:
     """Katalog narzędzi jest w schemie tools - prompt go nie powtarza."""
     tools = ToolHandle()

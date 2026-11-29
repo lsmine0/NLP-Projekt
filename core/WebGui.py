@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Callable
 import asyncio
 import json
+import os
 import re
 import sys
 import threading
@@ -163,12 +164,19 @@ def public_attachment(attachment: Attachment) -> dict:
 def public_settings(settings: dict, request: Request = None) -> dict:
     state = _state(request)
     audio_enabled = state.audio_enabled
-    if state.runtime is not None and getattr(state.runtime, 'config_locked', False):
-        settings = dict(settings, ollama_endpoint=state.runtime.config.endpoint,
-                        ollama_model=state.runtime.config.model or settings.get('ollama_model', ''))
+    configuration = model_configuration(state)
+    if state.runtime is not None:
+        settings = dict(settings)
+        if not configuration['endpoint_editable']:
+            settings['ollama_endpoint'] = state.runtime.config.endpoint
+        if not configuration['model_editable']:
+            settings['ollama_model'] = (
+                state.runtime.config.model or settings.get('ollama_model', '')
+            )
     return {
         **{k: v for k, v in settings.items() if k in SettingsStore.defaults()},
         "audio_enabled": audio_enabled,
+        "model_configuration": model_configuration(state),
         # te same limity co walidacja na backendzie - frontend nie trzyma własnych
         "attachment_limits": {
             "max_bytes": Attachments.MAX_BYTES,
@@ -176,6 +184,28 @@ def public_settings(settings: dict, request: Request = None) -> dict:
             "max_per_message": Attachments.MAX_PER_MESSAGE,
             "mime_types": [mime for mime, _ in Attachments.ALLOWED_FORMATS.values()],
         },
+    }
+
+
+def model_configuration(state) -> dict:
+    runtime = state.runtime
+    process_locked = bool(runtime is not None and getattr(runtime, 'config_locked', False))
+    endpoint_locked = process_locked or bool(os.environ.get('NLP_ENDPOINT'))
+    model_locked = process_locked or bool(os.environ.get('NLP_MODEL'))
+    locked_reason = 'Konfiguracja modelu jest zablokowana w tym trybie pracy.'
+    return {
+        'endpoint_editable': not endpoint_locked,
+        'model_editable': not model_locked,
+        'endpoint_reason': (
+            locked_reason if process_locked else
+            'Adres serwera jest ustawiany przy starcie procesu przez NLP_ENDPOINT.'
+            if endpoint_locked else ''
+        ),
+        'model_reason': (
+            locked_reason if process_locked else
+            'Model jest ustawiany przy starcie procesu przez NLP_MODEL.'
+            if model_locked else ''
+        ),
     }
 
 
@@ -203,7 +233,12 @@ def warmup_model(request: Request = None) -> None:
     try:
         handler = state.runtime.provider
         names = [m.id for m in handler.GetModels()]
-        target = (state.runtime.config.model if state.runtime.config_locked else '') or state.settings_store.get()['ollama_model'] or (names[0] if names else '')
+        configuration = model_configuration(state)
+        target = (
+            state.runtime.config.model
+            if not configuration['model_editable']
+            else ''
+        ) or state.settings_store.get()['ollama_model'] or (names[0] if names else '')
         if target and handler.SetModel(target):
             warmup = getattr(handler, 'Warmup', None)
             if callable(warmup):
@@ -222,6 +257,33 @@ def get_agent(chat_id: str, request: Request = None) -> AgentBase:
     agent = sessions.get(chat_id)
     if agent is None:
         agent = agent_factory(settings_store.get())
+        handler = getattr(agent, 'handler', None)
+        if handler is not None and callable(getattr(handler, 'SetModel', None)):
+            model = (
+                state.runtime.config.model
+                if state.runtime is not None and not model_configuration(state)['model_editable']
+                else settings_store.get().get('ollama_model', '')
+            )
+            if not model:
+                try:
+                    models = handler.GetModels()
+                except Exception as exc:
+                    Logger.printWarning(
+                        f'Nie można pobrać listy modeli ({type(exc).__name__}).'
+                    )
+                    raise RuntimeError('Provider modelu jest niedostępny.') from exc
+                model = models[0].id if models else ''
+            if not model:
+                raise RuntimeError('Serwer nie udostępnia żadnego modelu.')
+            try:
+                selected = handler.SetModel(model)
+            except Exception as exc:
+                Logger.printWarning(
+                    f'Nie można wybrać modelu ({type(exc).__name__}).'
+                )
+                raise RuntimeError('Provider modelu jest niedostępny.') from exc
+            if not selected:
+                raise RuntimeError('Skonfigurowany model nie jest dostępny na serwerze.')
         # #51: spina store z sesją agenta (per czat) - ID -> data URL przy wysyłce,
         # nigdy ścieżka z dysku. Agenci-atrapy bez bindera pracują jak dotychczas.
         binder = getattr(agent, "bind_attachments", None)
@@ -256,11 +318,27 @@ def put_settings(changes: dict, request: Request = None):
     state = _state(request)
     settings_store = state.settings_store
     sessions = state.sessions
+    config = model_configuration(state)
     if state.runtime is not None and getattr(state.runtime, 'config_locked', False):
-        for key, value in (('ollama_endpoint', state.runtime.config.endpoint),
-                           ('ollama_model', state.runtime.config.model or settings_store.get().get('ollama_model', ''))):
-            if key in changes and changes[key] != value:
-                return error('Konfiguracja modelu API jest ustawiana przy starcie procesu (NLP_ENDPOINT/NLP_MODEL).')
+        for key, value, editable, reason in (
+            ('ollama_endpoint', state.runtime.config.endpoint, config['endpoint_editable'], config['endpoint_reason']),
+            ('ollama_model', state.runtime.config.model or settings_store.get().get('ollama_model', ''),
+             config['model_editable'], config['model_reason']),
+        ):
+            if key in changes and not editable and changes[key] != value:
+                return error(reason)
+    else:
+        for key, editable, reason in (
+            ('ollama_endpoint', config['endpoint_editable'], config['endpoint_reason']),
+            ('ollama_model', config['model_editable'], config['model_reason']),
+        ):
+            if key in changes and not editable:
+                current = (
+                    state.runtime.config.endpoint if key == 'ollama_endpoint'
+                    else state.runtime.config.model or settings_store.get().get('ollama_model', '')
+                )
+                if changes[key] != current:
+                    return error(reason)
     if any(k.lower() in ('api_key', 'openai_api_key', 'ollama_api_key', 'authorization', 'token') for k in changes):
         return error('Klucze API należy ustawić w środowisku procesu, nie w settings.json.')
     if any(key in changes for key in ('tool_policies', 'tool_risk_policies')):
@@ -274,6 +352,57 @@ def put_settings(changes: dict, request: Request = None):
         return error("Adres serwera nie może być pusty.")
     if "system_prompt" in changes and not isinstance(changes["system_prompt"], str):
         return error("Prompt systemowy musi być tekstem.")
+    stored_settings = settings_store.get()
+    current_model = (
+        state.runtime.config.model
+        if state.runtime is not None and not config['model_editable']
+        else stored_settings.get('ollama_model', '')
+    )
+    current_endpoint = (
+        state.runtime.config.endpoint
+        if state.runtime is not None and not config['endpoint_editable']
+        else stored_settings.get('ollama_endpoint', '')
+    )
+    candidate_provider = None
+    endpoint_changed = (
+        'ollama_endpoint' in changes
+        and changes['ollama_endpoint'] != current_endpoint
+    )
+    if (
+        'ollama_model' in changes
+        and changes['ollama_model']
+        and changes['ollama_model'] != current_model
+        and config['model_editable']
+        and state.runtime is not None
+    ):
+        provider = state.runtime.provider
+        if endpoint_changed and callable(state.runtime.provider_factory):
+            candidate_settings = dict(stored_settings, **changes)
+            try:
+                candidate_provider = state.runtime.provider_factory(candidate_settings)
+            except Exception as exc:
+                Logger.printWarning(
+                    f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
+                )
+                return error('Provider modelu jest niedostępny.', 502)
+            provider = candidate_provider
+        try:
+            names = [model.id for model in provider.GetModels()]
+        except Exception as exc:
+            if candidate_provider is not None:
+                candidate_provider.close()
+                if candidate_provider in state.runtime.providers:
+                    state.runtime.providers.remove(candidate_provider)
+            Logger.printWarning(
+                f'Nie można pobrać listy modeli ({type(exc).__name__}).'
+            )
+            return error('Provider modelu jest niedostępny.', 502)
+        if changes['ollama_model'] not in names:
+            if candidate_provider is not None:
+                candidate_provider.close()
+                if candidate_provider in state.runtime.providers:
+                    state.runtime.providers.remove(candidate_provider)
+            return error('Wybrany model nie jest dostępny na serwerze.', 400)
     settings = settings_store.update(changes)
     if any(key in changes for key in ("ollama_endpoint", "ollama_model", "system_prompt")):
         sessions.clear()
@@ -282,7 +411,11 @@ def put_settings(changes: dict, request: Request = None):
             state.interaction_broker.clear_session_allows()
     if "ollama_endpoint" in changes or "ollama_model" in changes:
         if state.runtime is not None and not state.runtime.config_locked:
-            state.runtime.provider = state.runtime.provider_factory(settings)
+            state.runtime.provider = (
+                candidate_provider
+                if candidate_provider is not None
+                else state.runtime.provider_factory(settings)
+            )
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
     return public_settings(settings, request)
@@ -297,7 +430,16 @@ def get_models(request: Request = None):
         names = [m.id for m in handler.GetModels()]
     except Exception:
         return error('Provider modelu jest niedostępny.', 502)
-    return {'models': names, 'current': (state.runtime.config.model if state.runtime.config_locked else '') or settings_store.get()['ollama_model'] or (names[0] if names else '')}
+    locked_model = (
+        state.runtime.config.model
+        if state.runtime is not None and not model_configuration(state)['model_editable']
+        else ''
+    )
+    return {
+        'models': names,
+        'current': locked_model or settings_store.get()['ollama_model'] or (names[0] if names else ''),
+        'model_configuration': model_configuration(state),
+    }
 
 
 # Endpointy czatów i wiadomości
@@ -430,7 +572,11 @@ def chat(request: ChatRequest, http_request: Request = None):
     except AttachmentError as exc:
         return attachment_error(exc)
 
-    agent = get_agent(chat_id, http_request)
+    try:
+        agent = get_agent(chat_id, http_request)
+    except RuntimeError as exc:
+        Logger.printWarning(f'Nie można przygotować modelu dla nowej sesji: {exc}')
+        return error(str(exc), 502)
     # #51: pre-flight capability 'vision' PRZED zapisaniem message w history - model
     # bez vision nie może dostać obrazu jako plain text (defence-in-depth: identyczny
     # gate jest tez w AgentAdapter.OllamaAgent.stream()).
@@ -819,7 +965,7 @@ def tts_stop(request: Request = None):
     state = _state(request)
     tts = state.tts
     if not state.audio_enabled:
-        return error('Obsługa audio jest wyłączona.', 503)
+        return {"ok": True, "audio_enabled": False}
     try:
         tts.stop()
         return {"ok": True}

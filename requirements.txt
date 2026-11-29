@@ -11,6 +11,7 @@ Pillow>=10.0.0
 
 # --- Moduły Audio (STT / TTS) ---
 faster-whisper>=1.0.0
+av<13
 piper-tts>=1.2.0
 sounddevice>=0.4.6
 soundfile>=0.12.1

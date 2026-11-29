@@ -39,17 +39,36 @@ def parse_diagram_spec(response: str) -> dict[str, Any]:
         raise DiagramSpecError("Pusta odpowiedź modelu.")
 
     text = response.strip()
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    text = re.sub(r"</?think>", "", text, flags=re.IGNORECASE).strip()
+
     if text.startswith("```"):
         first_newline = text.find("\n")
         closing_fence = text.rfind("```")
-        if first_newline < 0 or closing_fence <= first_newline:
+        if first_newline < 0:
             raise DiagramSpecError("Niekompletny blok JSON.")
-        text = text[first_newline + 1 : closing_fence].strip()
+        text = text[first_newline + 1:closing_fence if closing_fence > first_newline else len(text)].strip()
 
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise DiagramSpecError("Odpowiedź nie jest poprawnym JSON-em.") from error
+    candidates: list[str] = [text]
+    first_brace = text.find("{")
+    if first_brace >= 0:
+        candidates.append(text[first_brace:])
+
+    value = None
+    last_error = None
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        candidate = candidate.strip()
+        try:
+            value, _ = decoder.raw_decode(candidate)
+            break
+        except json.JSONDecodeError as error:
+            last_error = error
+            continue
+    if value is None:
+        if last_error is not None:
+            raise DiagramSpecError("Odpowiedź nie jest poprawnym JSON-em.") from last_error
+        raise DiagramSpecError("Odpowiedź nie jest poprawnym JSON-em.")
     if not isinstance(value, dict):
         raise DiagramSpecError("Główną wartością JSON musi być obiekt.")
     return value

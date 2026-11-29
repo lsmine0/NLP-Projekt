@@ -11,7 +11,7 @@ class RuntimeConfig:
     endpoint: str = 'http://127.0.0.1:11434/v1'
     model: str = ''
     api_key: str = field(default='ollam', repr=False)
-    request_timeout: float = 60.0
+    request_timeout: float = 300.0
     workspace: Path = field(default_factory=Path.cwd)
     allowed_directories: tuple[Path, ...] = ()
     data_dir: Path = field(default_factory=lambda: Path('data'))
@@ -55,7 +55,7 @@ class RuntimeConfig:
             endpoint=env.get('NLP_ENDPOINT') or cfg.get('ollama_endpoint') or env.get('OLLAMA_ENDPOINT') or cls.endpoint,
             model=env.get('NLP_MODEL') or cfg.get('ollama_model') or env.get('OLLAMA_MODEL', ''),
             api_key=env.get('OPENAI_API_KEY') or env.get('OLLAMA_API_KEY') or 'ollam',
-            request_timeout=float(env.get('NLP_REQUEST_TIMEOUT', '60')),
+            request_timeout=float(env.get('NLP_REQUEST_TIMEOUT', '300')),
             workspace=Path(env.get('NLP_WORKSPACE') or Path.cwd()),
             allowed_directories=tuple(
                 Path(item.strip())

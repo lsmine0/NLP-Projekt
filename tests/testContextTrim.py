@@ -90,9 +90,27 @@ class _FakeOllama:
         self.num_ctx = num_ctx
         self.reserve_tokens = reserve
         self.auto_budget = True
+        self.ToolsHandle = SimpleNamespace(get_tools_list=lambda: [{
+            "type": "function",
+            "function": {
+                "name": "lookup",
+                "description": "A representative tool schema",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string", "description": "Search text"}},
+                    "required": ["query"],
+                },
+            },
+        }])
 
     def GetNumCtx(self):
         return self.num_ctx
+
+    def _CompactTools(self, tools):
+        return OllamaHandler._CompactTools(tools)
+
+    def _EstimateToolTokens(self):
+        return OllamaHandler._EstimateToolTokens(self)
 
 
 # --- fake OllamaHandler for AgentFlow tests ---
@@ -235,12 +253,13 @@ def test_context_handle():
 
 def test_ensure_context_budget():
     print("  - OllamaHandler.EnsureContextBudget")
-    # budget = max(1024, int((num_ctx - reserve - 128) / ratio))
-    # num_ctx=4096, reserve=256, ratio=1.0 -> budget = 3712
-    # ~3906-token history is over budget
+    # Tool schemas and reserve are both deducted from the available context.
     fake = _FakeOllama(num_ctx=4096, reserve=256)
+    tool_tokens = fake._EstimateToolTokens()
+    budget = max(256, 4096 - 256 - 128 - tool_tokens)
+    assert tool_tokens > 0, "test fixture did not provide tool schemas"
     hist = _make_history(pairs=15, filler=500)
-    assert ContextHandle.HistoryTokens(hist) > 3712, "test history not over budget"
+    assert ContextHandle.HistoryTokens(hist) > budget, "test history not over budget"
 
     # 1. good (short) summary -> fits, system prompt kept
     out = list(hist)
@@ -287,7 +306,7 @@ def test_ensure_context_budget():
 
     # 6. in budget -> unchanged
     small = _make_history(pairs=3, filler=50)
-    assert ContextHandle.HistoryTokens(small) <= 3712, "small history unexpectedly over budget"
+    assert ContextHandle.HistoryTokens(small) <= budget, "small history unexpectedly over budget"
     OllamaHandler.EnsureContextBudget(fake, small, summarizer=boom, ratio=1.0, reserve_tokens=256)
     assert len(small) == 7, "in-budget history was modified"
 
