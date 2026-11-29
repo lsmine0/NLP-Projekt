@@ -223,6 +223,8 @@ def _save_result(store, chat_id, source, image, suffix: str, operation: str) -> 
     result = _record(created)
     result["source_attachment_id"] = source.id
     result["operation"] = operation
+    # Konwencja dla AgentFlow: ID nowych załączników do pokazania w GUI i historii (#70).
+    result["created_attachment_ids"] = [created.id]
     if source.mime == "image/gif":
         result["note"] = "Źródło GIF zapisano jako PNG (tylko pierwsza klatka)."
     return {"success": True, **result}

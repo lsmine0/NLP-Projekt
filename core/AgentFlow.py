@@ -23,6 +23,7 @@ from typing import Callable, Optional
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 DEFAULT_TOOL_CHARS = 1024
+MAX_CREATED_ATTACHMENTS = 4  # #70: limit obrazów z jednego wywołania narzędzia w zdarzeniu GUI
 DEFAULT_TOOL_TIMEOUT = 10
 DEFAULT_RESERVE_TOKENS = 8000
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
@@ -292,6 +293,42 @@ class AgentFlow:
             "server": prepared.spec.server,
             "risk": list(prepared.risk),
         }
+
+    def _CreatedAttachments(self, prepared: PreparedToolCall, raw_result: str) -> list[dict]:
+        """Metadane załączników utworzonych przez narzędzie - do zdarzenia tool_result (#70).
+
+        Narzędzie zgłasza je w ``result.created_attachment_ids``. Ufamy tylko
+        wbudowanym narzędziom i tylko ID, które istnieją w magazynie bieżącego
+        czatu; na zewnątrz idą wyłącznie metadane, nigdy ścieżki.
+        """
+        if prepared.spec.source != "builtin":
+            return []
+        scope = self.session_scope or {}
+        store, chat_id = scope.get("attachment_store"), scope.get("chat_id")
+        if store is None or chat_id is None:
+            return []
+        try:
+            payload = json.loads(raw_result)
+        except (TypeError, ValueError):
+            return []
+        result = payload.get("result") if isinstance(payload, dict) else None
+        ids = result.get("created_attachment_ids") if isinstance(result, dict) else None
+        if not isinstance(ids, list):
+            return []
+        created: list[dict] = []
+        for attachment_id in ids[:MAX_CREATED_ATTACHMENTS]:
+            try:
+                attachment = store.get(chat_id, attachment_id)
+            except (ValueError, OSError):
+                continue
+            created.append({
+                "id": attachment.id,
+                "name": attachment.name,
+                "mime_type": attachment.mime,
+                "width": attachment.width,
+                "height": attachment.height,
+            })
+        return created
 
     def _AddToolResult(self, call: dict, raw_result: str) -> None:
         result, truncated = Contx.ContextHandle.TruncateJson(
@@ -831,13 +868,17 @@ class AgentFlow:
                 f"Tool result: {prepared.name} status={'ok' if success else 'error'} "
                 f"duration_ms={duration_ms}"
             )
-            yield {
+            event = {
                 "type": "tool_result",
                 "status": "ok" if success else "error",
                 "approval_id": approval_id,
                 "duration_ms": duration_ms,
                 **self._ToolFields(prepared),
             }
+            created = self._CreatedAttachments(prepared, raw_result) if success else []
+            if created:
+                event["attachments"] = created
+            yield event
             self._AddToolResult(call, raw_result)
 
     def Run(self, user_input) -> str:
