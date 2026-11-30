@@ -800,6 +800,14 @@ def run_cli(runtime: AppRuntime) -> int:
                         continue
                     elif event["type"] == "warning":
                         Logger.printWarning(event["message"])
+                    elif event["type"] == "stream_end":
+                        reason = event.get("reason") or "error"
+                        interrupted = reason not in ("complete", "length")
+                        if interrupted:
+                            print(
+                                "\n\033[33m[Jarvis] Odpowiedź przerwana "
+                                f"({reason}). Możesz kontynuować rozmowę.\033[0m"
+                            )
                     elif event["type"] == "answer_reset":
                         reply_parts.clear()
                         thinking_parts.clear()
@@ -813,6 +821,7 @@ def run_cli(runtime: AppRuntime) -> int:
                         color = "\033[32m" if status == "ok" else "\033[31m"
                         print(f"\033[2m[tool] {event.get('tool')}: {color}{status}\033[0m")
                     elif event["type"] == "error":
+                        interrupted = True
                         if in_thinking:
                             print("\r" + " " * 30 + "\r", end="", flush=True)
                             in_thinking = False

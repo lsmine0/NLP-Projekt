@@ -375,6 +375,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         protected_paths=_protected_tool_paths(
             settings_store, config, getattr(args, "mcp_config", None)
         ),
+        outside_read_policy=config.outside_read_policy,
     )
     attachment_store = AttachmentStore(config.data_dir / "attachments")  # #51
     interaction_broker = InteractionBroker(timeout=config.approval_timeout)
@@ -445,7 +446,14 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
     def agent_factory(current_settings=None):
         cfg = dict(current_settings or settings_store.get())
         resolved = RuntimeConfig.from_env(cfg, provider_name=args.provider)
-        cfg.update(ollama_endpoint=resolved.endpoint, ollama_model=resolved.model)
+        cfg.update(
+            ollama_endpoint=resolved.endpoint,
+            ollama_model=resolved.model,
+            max_response_tokens=resolved.max_response_tokens,
+            response_timeout=resolved.response_timeout,
+            stream_idle_timeout=resolved.stream_idle_timeout,
+            tool_timeout=resolved.tool_timeout,
+        )
         return create_agent(
             cfg,
             tool_handle=tool_handle,
@@ -485,6 +493,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
         policy_overrides=settings.get("tool_policies", {}),
         risk_policies=settings.get("tool_risk_policies", {}),
         protected_paths=_protected_tool_paths(settings_store, config),
+        outside_read_policy=config.outside_read_policy,
     )
     interaction_broker = InteractionBroker(timeout=config.approval_timeout)
     audit_log = AuditLog(config.data_dir / "audit" / "tool_audit.jsonl")
@@ -504,8 +513,15 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
     try:
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
-            settings = dict(settings, ollama_endpoint=config.endpoint,
-                            ollama_model=config.model or settings.get('ollama_model', ''))
+            settings = dict(
+                settings,
+                ollama_endpoint=config.endpoint,
+                ollama_model=config.model or settings.get('ollama_model', ''),
+                max_response_tokens=config.max_response_tokens,
+                response_timeout=config.response_timeout,
+                stream_idle_timeout=config.stream_idle_timeout,
+                tool_timeout=config.tool_timeout,
+            )
             return create_agent(
                 settings,
                 tool_handle=tools,

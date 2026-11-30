@@ -35,7 +35,12 @@ Polecenia wykonuj z głównego folderu repozytorium. Import modułu i utworzenie
 | `NLP_PROVIDER` | `ollama` (domyślnie), `local` lub `openai`; obecny adapter korzysta z OllamaHandler i API zgodnego z OpenAI |
 | `OPENAI_API_KEY` / `OLLAMA_API_KEY` | Klucz wyłącznie w środowisku; pierwszeństwo ma `OPENAI_API_KEY`; dla lokalnej Ollamy bez klucza używane jest `ollam` |
 | `NLP_REQUEST_TIMEOUT` | Dodatni timeout pojedynczej operacji sieciowej, domyślnie 60 s; brak ponowień klienta SDK |
-| `NLP_WORKSPACE` | Główny katalog dla narzędzi plikowych i kodowania, domyślnie bieżący katalog |
+| `NLP_MAX_RESPONSE_TOKENS` | Maks. tokenów jednej odpowiedzi modelu, domyślnie `0`; `0` oznacza automatyczne `reserve_tokens` |
+| `NLP_RESPONSE_TIMEOUT` | Łączny czas jednego strumienia odpowiedzi, domyślnie 300 s |
+| `NLP_STREAM_IDLE_TIMEOUT` | Maks. cisza między chunkami strumienia, domyślnie 30 s |
+| `NLP_TOOL_TIMEOUT` | Czas oczekiwania agenta na narzędzie/późnego workera, domyślnie 10 s |
+| `NLP_OUTSIDE_READ_POLICY` | Odczyt poza workspace: `ask` (domyślnie), `allow` lub `deny` |
+| `NLP_WORKSPACE` | Główny katalog dla ścieżek względnych, zapisu i kodu, domyślnie bieżący katalog |
 | `NLP_ALLOWED_DIRS` | Dodatkowe dozwolone katalogi robocze, oddzielone separatorem systemowym (`:` / `;`) |
 | `NLP_APPROVAL_TIMEOUT` | Timeout oczekiwania na zgodę/pytanie użytkownika w sekundach, domyślnie 300 |
 | `CHAT_DATA_DIR` | Katalog ustawień, czatów, logów, audytu i załączników, domyślnie `data/` w repozytorium |
@@ -49,11 +54,49 @@ Przykład macOS/Linux:
 export NLP_ENDPOINT=http://127.0.0.1:11434/v1
 export NLP_MODEL=qwen3:4b
 export NLP_REQUEST_TIMEOUT=30
+export NLP_MAX_RESPONSE_TOKENS=1024
+export NLP_RESPONSE_TIMEOUT=120
+export NLP_STREAM_IDLE_TIMEOUT=15
+export NLP_OUTSIDE_READ_POLICY=ask
 export NLP_WORKSPACE="$PWD"
 python -m uvicorn core.api:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Workspace nie zmienia bieżącego katalogu procesu. Narzędzia plikowe sprawdzają, czy rozstrzygnięta ścieżka pozostaje w workspace; narzędzia kodowania otrzymują workspace przez parametr. Nie jest to pełna izolacja systemowa ani mechanizm autoryzacji użytkowników.
+### Limity odpowiedzi i odzyskiwanie czatu
+
+Limity można ustawić zmiennymi środowiskowymi albo w `data/settings.json`. Zmienna środowiskowa ma pierwszeństwo przed plikiem; pusta zmienna nie nadpisuje zapisanej wartości. Te same pola są dostępne w GUI: **Ustawienia → Limity odpowiedzi**. Zmiana limitu zamyka aktywne sesje czatu, żeby nowe wartości zadziałały od następnej wiadomości.
+
+| settings.json | Domyślnie | Znaczenie |
+|---|---:|---|
+| `max_response_tokens` | `0` | maks. tokenów odpowiedzi; `0` = automatycznie (`reserve_tokens`) |
+| `response_timeout` | `300` | łączny czas jednego strumienia modelu |
+| `stream_idle_timeout` | `30` | maks. cisza między chunkami |
+| `tool_timeout` | `10` | czas oczekiwania na narzędzie / późnego workera |
+| `allowed_directories` | `[]` | dodatkowe katalogi zapisu i edycji plików |
+| `outside_read_policy` | `ask` | odczyt poza workspace: `allow`, `ask`, `deny` |
+
+```sh
+export NLP_MAX_RESPONSE_TOKENS=1024
+export NLP_RESPONSE_TIMEOUT=120
+export NLP_STREAM_IDLE_TIMEOUT=15
+export NLP_TOOL_TIMEOUT=8
+```
+
+Po przekroczeniu `stream_idle_timeout` albo `response_timeout` serwer kończy strumień zdarzeniem `error`, a następnie `stream_end` z powodem (`idle_timeout` albo `timeout`). Odpowiedź `done` również zawiera `reason`, gdy zakończenie nie było normalne. Częściowa odpowiedź jest zapisywana z istniejącym znacznikiem `<stopped/>`, wpisy narzędzi pozostawione w stanie `running` zmieniają się na `error`, a GUI/CLI wracają do stanu gotowości. Kolejna wiadomość tworzy spójny kontekst; historia wczytywana z pliku nie wysyła znacznika `<stopped/>` do modelu.
+
+GUI pokazuje po przerwaniu przycisk **„Ponów odpowiedź”**. Ponowienie używa ostatniej wiadomości użytkownika i jej załączników, usuwa z historii przerwaną odpowiedź (`<stopped/>`) i nie dopisuje drugiej wiadomości użytkownika. Ten sam przycisk pojawia się po ponownym otwarciu czatu, jeśli ostatnia odpowiedź została przerwana. API robi to samo przez `POST /api/chat` z `{"chat_id": "...", "retry": true}`; brak przerwanej odpowiedzi kończy się `409 retry_unavailable`.
+
+Odrębne limity mają:
+
+- `NLP_REQUEST_TIMEOUT` — pojedyncza operacja sieciowa klienta SDK,
+- `NLP_RESPONSE_TIMEOUT` — cały strumień jednej odpowiedzi modelu,
+- `NLP_STREAM_IDLE_TIMEOUT` — cisza między chunkami,
+- `NLP_APPROVAL_TIMEOUT` — oczekiwanie na zgodę/pytanie użytkownika,
+- `NLP_TOOL_TIMEOUT` — wykonanie narzędzia; późny worker działa w tle jako daemon, ale jego wynik nie trafia do kontekstu.
+
+Zachowanie po timeoucie, urwanym strumieniu, pustej odpowiedzi, timeoucie zgody i późnym workerze pokrywa `tests/test_chat_recovery.py`. Surowy wynik ostatniego przebiegu znajduje się w `reports/chat_recovery_pytest.txt`.
+
+Workspace nie zmienia bieżącego katalogu procesu. Ścieżki względne i `run_python` używają workspace; zapis oraz `edit_file` mogą używać także dodanych katalogów, a odczyt absolutny może wykraczać poza workspace zgodnie z `outside_read_policy`. Nie jest to pełna izolacja systemowa ani mechanizm autoryzacji użytkowników.
 
 ### Status API
 
@@ -100,13 +143,19 @@ Przy wielu etykietach wygrywa najbardziej restrykcyjna polityka (`deny > ask > a
 
 Dla funkcji narzędzi bez `**kwargs` nieznane pola argumentów są pomijane (np. dodatkowe `region` w `search_web`), ale brak wymaganego argumentu nadal kończy się czytelnym `invalid_arguments`.
 
-### Dozwolone katalogi
+### Odczyt, zapis i katalogi robocze
 
-Narzędzia plikowe normalizują każdą ścieżkę (`~`, `..`, symlinki) i sprawdzają, czy po rozwiązaniu pozostaje w `NLP_WORKSPACE` lub jednym z katalogów `NLP_ALLOWED_DIRS`. Ścieżki spoza tych katalogów są odrzucane przed wykonaniem narzędzia. Ścieżki są normalizowane; jeśli katalog już istnieje, musi być katalogiem (może powstać później).
+Narzędzia plikowe normalizują każdą ścieżkę (`~`, `..`, symlinki) i rozdzielają uprawnienia odczytu od zapisu:
 
-Dodatkowo narzędzia plikowe nie mogą odczytywać ani zmieniać `data/settings.json`, `data/mcp_servers.json`, `data/audit/**`, `data/logs/**`, `data/chats/**` ani `data/attachments/**`.
+- **Odczyt** może wskazywać dowolną ścieżkę dostępną dla użytkownika systemu. Ścieżki względne nadal liczą się od `NLP_WORKSPACE`. Odczyt poza workspace domyślnie wymaga zgody (`ask`); można ustawić `allow` lub `deny` przez `outside_read_policy` / `NLP_OUTSIDE_READ_POLICY`.
+- **Zapis, usuwanie, przenoszenie i `edit_file`** działają wyłącznie w `NLP_WORKSPACE` oraz katalogach z `allowed_directories` / `NLP_ALLOWED_DIRS`. Poza nimi narzędzie dostaje `path_outside_allowed`.
+- **`run_python`** startuje w workspace; nie jest pełnym sandboxem OS.
 
-To nie jest pełna izolacja systemowa: `run_python` nadal wykonuje kod w podprocesie (z oczyszczonym środowiskiem z typowych sekretów) i nie zastępuje sandboxa OS.
+Katalogi zapisu można dodawać i usuwać w GUI (**Ustawienia → Katalogi robocze**). Lista jest zapisywana w `data/settings.json` i działa bez restartu. Jeśli ustawiono `NLP_ALLOWED_DIRS` lub `NLP_OUTSIDE_READ_POLICY`, zmienna środowiskowa ma pierwszeństwo, a GUI pokazuje tylko informację o blokadzie.
+
+Dodatkowo narzędzia plikowe nie mogą odczytywać ani zmieniać `data/settings.json`, `data/mcp_servers.json`, `data/audit/**`, `data/logs/**`, `data/chats/**` ani `data/attachments/**` — nawet po zgodzie użytkownika.
+
+To nie jest pełna izolacja systemowa: `run_python` nadal wykonuje kod w podprocesie (z oczyszczonym środowiskiem z typowych sekretów) i nie zastępuje sandboxa OS. `allow_session` dla odczytu działa per narzędzie, nie per katalog.
 
 ### Zgody i pytania agenta
 
@@ -178,4 +227,4 @@ python -m pip install pytest httpx
 python -m pytest tests -q
 ```
 
-Testy headless używają atrapy providera i rzeczywistej pętli AgentFlow oraz ASGI/TestClient. Nie wymagają działającej Ollamy ani bibliotek audio. Testują m.in. lifespan, zamykanie, dwie niezależne aplikacje, niedostępny model, ochronę sekretów, timeout adaptera, workspace i import bez opcjonalnych bibliotek GUI/audio.
+Testy headless używają atrapy providera i rzeczywistej pętli AgentFlow oraz ASGI/TestClient. Nie wymagają działającej Ollamy ani bibliotek audio. Testują m.in. lifespan, zamykanie, dwie niezależne aplikacje, niedostępny model, ochronę sekretów, timeout adaptera, workspace i import bez opcjonalnych bibliotek GUI/audio. `tests/test_chat_recovery.py` pokrywa dodatkowo wyłączony/milczący model, urwany strumień, timeout zgody, późnego workera, ponowienie odpowiedzi oraz odzyskanie GUI/CLI po timeoucie. `tests/test_path_scopes.py` sprawdza odczyt poza workspace, zapis tylko w dozwolonych katalogach i zarządzanie listą katalogów przez API.

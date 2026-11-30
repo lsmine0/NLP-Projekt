@@ -563,6 +563,15 @@
             height: 1px;
             background: var(--border-color);
         }
+        .retry-row {
+            display: flex;
+            justify-content: center;
+            margin: 2px 0 10px;
+        }
+        .retry-row button {
+            font-size: 12.5px;
+            padding: 7px 12px;
+        }
 
         #composer-wrap {
             display: flex;
@@ -1158,6 +1167,47 @@
                 <small>Stałe zasady używania narzędzi są dołączane automatycznie i nie można ich tu zmienić.</small>
             </label>
 
+            <h3>Limity odpowiedzi</h3>
+            <p class="settings-hint">Limity działają dla nowych wiadomości. Zmiana
+                któregokolwiek pola zamyka aktywne sesje czatu.</p>
+            <label class="field">
+                <span>Maks. tokenów odpowiedzi (0 = automatycznie)</span>
+                <input id="max-response-tokens" type="number" min="0" max="131072">
+            </label>
+            <label class="field">
+                <span>Łączny timeout odpowiedzi (s)</span>
+                <input id="response-timeout" type="number" min="0.1" max="86400" step="0.1">
+            </label>
+            <label class="field">
+                <span>Timeout ciszy strumienia (s)</span>
+                <input id="stream-idle-timeout" type="number" min="0.1" max="86400" step="0.1">
+            </label>
+            <label class="field">
+                <span>Timeout narzędzia / późnego workera (s)</span>
+                <input id="tool-timeout" type="number" min="0.1" max="86400" step="0.1">
+            </label>
+
+            <h3>Katalogi robocze</h3>
+            <p class="settings-hint" id="workspace-path"></p>
+            <p class="settings-hint">Odczyt poza workspace wymaga zgody, chyba że
+                wybrano „pozwalaj”. Zapis i edycja plików działają tylko w
+                workspace oraz na liście poniżej; `run_python` startuje w
+                workspace.</p>
+            <div class="tool-policy-list" id="allowed-directory-list"></div>
+            <div class="inline">
+                <input id="new-directory" type="text" placeholder="/home/użytkownik/dokumenty">
+                <button class="secondary" id="add-directory" type="button">Dodaj</button>
+            </div>
+            <label class="field">
+                <span>Odczyt poza workspace</span>
+                <select id="outside-read-policy">
+                    <option value="ask">Pytaj o zgodę</option>
+                    <option value="allow">Pozwalaj bez pytania</option>
+                    <option value="deny">Blokuj</option>
+                </select>
+            </label>
+            <p class="settings-hint" id="directory-env-hint" hidden></p>
+
             <h3>Przechowywanie czatów</h3>
             <label class="field">
                 <span>Maksymalna liczba czatów (0 = bez limitu)</span>
@@ -1300,6 +1350,7 @@
         let chats = [];
         let activeChatId = null;
         let settings = {};
+        let allowedDirectories = [];
         let streaming = false;
         let controller = null;
         let recording = false;
@@ -1862,9 +1913,10 @@
             let thinking = "";
             let stopped = false;
             let clean = rawText || "";
-            if (clean.includes("<stopped/>")) {
+            const stoppedRegex = /<stopped\b[^>]*?\/?>/gi;
+            if (stoppedRegex.test(clean)) {
                 stopped = true;
-                clean = clean.replace(/<stopped\/>/g, "");
+                clean = clean.replace(stoppedRegex, "");
             }
             const closedRegex = /<think>([\s\S]*?)<\/think>/gi;
             let match;
@@ -2186,10 +2238,55 @@
 
         function renderStoppedDivider() {
             const divider = document.createElement("div");
-            divider.className = "stopped-divider";
-            divider.innerHTML = "<span>Zatrzymałeś tę odpowiedź</span>";
+            divider.className = "stopped-divider interrupted";
+            divider.innerHTML = "<span>Odpowiedź została przerwana</span>";
             messages.append(divider);
             messages.scrollTop = messages.scrollHeight;
+        }
+
+        function appendRetryAction() {
+            messages.querySelectorAll(".retry-row").forEach((row) => row.remove());
+            messages.querySelectorAll(".retry-target").forEach((node) => {
+                node.classList.remove("retry-target");
+            });
+            const candidates = [...messages.querySelectorAll(
+                ".message.agent.interrupted, .stopped-divider.interrupted"
+            )];
+            const target = candidates.at(-1);
+            if (target) {
+                target.classList.add("retry-target");
+                if (target.classList.contains("message")) {
+                    const sibling = target.nextElementSibling;
+                    if (sibling?.classList.contains("stopped-divider")) {
+                        sibling.classList.add("retry-target");
+                    }
+                } else {
+                    const previous = target.previousElementSibling;
+                    if (
+                        previous?.classList.contains("message")
+                        && previous.classList.contains("interrupted")
+                    ) {
+                        previous.classList.add("retry-target");
+                    }
+                }
+            }
+            const row = document.createElement("div");
+            row.className = "retry-row";
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary retry-button";
+            button.textContent = "Ponów odpowiedź";
+            button.addEventListener("click", retryLastResponse);
+            row.append(button);
+            messages.append(row);
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        async function retryLastResponse() {
+            if (streaming || !activeChatId) return;
+            messages.querySelectorAll(".retry-row").forEach((row) => row.remove());
+            messages.querySelectorAll(".retry-target").forEach((node) => node.remove());
+            await sendMessage("", [], { retry: true });
         }
 
         // attachments: [{ url, name }] - obrazy wyświetlane nad treścią wiadomości
@@ -2224,6 +2321,7 @@
 
             const message = document.createElement("article");
             message.className = `message ${sender}`;
+            if (parsed?.stopped) message.classList.add("interrupted");
 
             const avatar = document.createElement("div");
             avatar.className = "avatar";
@@ -2480,6 +2578,13 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     attachments.map((id) => ({ url: `/api/chats/${chat.id}/attachments/${id}`, name: "" })),
                     tools,
                 ));
+                const lastMessage = chat.messages[chat.messages.length - 1];
+                if (
+                    lastMessage?.role === "assistant"
+                    && /<stopped\b[^>]*?\/?>/i.test(String(lastMessage.content || ""))
+                ) {
+                    appendRetryAction();
+                }
                 await repairInvalidMermaidBlocks(messages, id);
                 if (!chat.messages.length) renderEmpty();
                 setTitle(chat.title);
@@ -2568,10 +2673,11 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             try { await api("/api/tts/stop", { method: "POST" }); } catch (error) {}
         }
 
-        async function sendMessage(text, attachments = []) {
+        async function sendMessage(text, attachments = [], options = {}) {
+            const retry = Boolean(options.retry);
             stopVoice();
             autoScroll = true;
-            renderMessage(text, "user", attachments);
+            if (!retry) renderMessage(text, "user", attachments);
             const bubble = renderMessage("", "agent");
             const dots = createDotsElement();
             const answerEl = document.createElement("div");
@@ -2589,6 +2695,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             let toolImages = null;
             const toolEvents = [];
             let failed = false;
+            let streamEndReason = null;
 
             const updateToolActivity = (event) => {
                 const name = event.tool;
@@ -2712,6 +2819,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                         chat_id: activeChatId,
                         message: text,
                         attachments: attachments.map((item) => item.id),
+                        retry,
                     }),
                     signal: controller.signal,
                 });
@@ -2746,7 +2854,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                         showWarning(event.message);
                     } else if (event.type === "approval_pending" || event.type === "question_pending") {
                         // heartbeat; the modal is already visible
+                    } else if (event.type === "stream_end") {
+                        streamEndReason = event.reason || "error";
+                    } else if (event.type === "done") {
+                        streamEndReason = event.reason || "complete";
                     } else if (event.type === "error") {
+                        streamEndReason = streamEndReason || "error";
                         showError(event.message);
                     }
                 };
@@ -2772,6 +2885,8 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             } finally {
                 const aborted = controller.signal.aborted;
                 const chatStillOpen = activeChatId !== null && bubble.isConnected;
+                const interrupted = aborted || failed
+                    || (streamEndReason && !["complete", "length"].includes(streamEndReason));
                 controller = null;
                 setStreaming(false);
                 if (aborted) {
@@ -2782,6 +2897,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 if (chatStillOpen) {
                     updateBubble(true);
                     const finalParsed = splitThinkTags(rawReply);
+                    if (interrupted) bubble.closest(".message")?.classList.add("interrupted");
                     if (aborted) {
                         if (!finalParsed.answer && !finalParsed.thinking && !streamThinking) {
                             bubble.closest(".message")?.remove();
@@ -2793,6 +2909,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                             ? "Model użył narzędzia, ale nie zwrócił odpowiedzi. Spróbuj ponownie."
                             : "(brak odpowiedzi)";
                     }
+                    if (interrupted) appendRetryAction();
                     if (finalParsed.answer.trim() && !failed && !aborted && settings.tts_enabled && settings.audio_enabled !== false) {
                         api("/api/tts/speak", { method: "POST", body: JSON.stringify({ text: finalParsed.answer }) })
                             .catch((error) => { micStatus.textContent = `Błąd TTS: ${error.message}`; });
@@ -2919,8 +3036,69 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             return select;
         }
 
+        function renderAllowedDirectories() {
+            const list = $("allowed-directory-list");
+            list.replaceChildren();
+            const locked = Boolean(toolsData?.directories_locked);
+            allowedDirectories.forEach((path) => {
+                const row = document.createElement("div");
+                row.className = "tool-policy-row";
+                const name = document.createElement("span");
+                name.className = "name";
+                name.textContent = path;
+                name.title = path;
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "secondary";
+                remove.textContent = "Usuń";
+                remove.disabled = locked;
+                remove.addEventListener("click", () => {
+                    allowedDirectories = allowedDirectories.filter((item) => item !== path);
+                    renderAllowedDirectories();
+                });
+                row.append(name, remove);
+                list.append(row);
+            });
+            if (!allowedDirectories.length) {
+                const empty = document.createElement("p");
+                empty.className = "settings-hint";
+                empty.textContent = "Brak dodatkowych katalogów zapisu.";
+                list.append(empty);
+            }
+            $("add-directory").disabled = locked;
+            $("new-directory").disabled = locked;
+            $("outside-read-policy").disabled = Boolean(toolsData?.outside_read_locked);
+            const hint = $("directory-env-hint");
+            const notes = [];
+            if (locked) notes.push("Lista katalogów jest ustawiona przez NLP_ALLOWED_DIRS.");
+            if (toolsData?.outside_read_locked) {
+                notes.push("Polityka odczytu jest ustawiona przez NLP_OUTSIDE_READ_POLICY.");
+            }
+            hint.hidden = notes.length === 0;
+            hint.textContent = notes.join(" ");
+        }
+
+        function addAllowedDirectory() {
+            const input = $("new-directory");
+            const value = input.value.trim();
+            if (!value) return;
+            if (!allowedDirectories.includes(value)) allowedDirectories.push(value);
+            input.value = "";
+            renderAllowedDirectories();
+        }
+
+        $("add-directory").addEventListener("click", addAllowedDirectory);
+        $("new-directory").addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                addAllowedDirectory();
+            }
+        });
+
         function renderToolPolicies(data) {
             toolsData = data;
+            $("workspace-path").textContent = `Workspace: ${data.workspace || "(nie ustawiono)"}`;
+            $("outside-read-policy").value = data.outside_read_policy || "ask";
             const riskList = $("risk-policy-list");
             riskList.replaceChildren();
             const overrides = settings.tool_risk_policies || {};
@@ -2965,8 +3143,9 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
             const allowed = (data.allowed_directories || []).join(", ") || "brak";
             $("allowed-dirs").textContent =
-                `Dozwolone katalogi (NLP_WORKSPACE / NLP_ALLOWED_DIRS): ${allowed}. ` +
+                `Katalogi zapisu (workspace + dodatkowe): ${allowed}. ` +
                 `Timeout zgody: ${data.approval_timeout || 300} s.`;
+            renderAllowedDirectories();
         }
 
         async function loadTools() {
@@ -3019,6 +3198,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             $("system-prompt").value = settings.system_prompt ?? "";
             $("max-chats").value = settings.max_chats ?? 0;
             $("max-age-days").value = settings.max_age_days ?? 0;
+            $("max-response-tokens").value = settings.max_response_tokens ?? 0;
+            $("response-timeout").value = settings.response_timeout ?? 300;
+            $("stream-idle-timeout").value = settings.stream_idle_timeout ?? 30;
+            $("tool-timeout").value = settings.tool_timeout ?? 10;
+            allowedDirectories = Array.isArray(settings.allowed_directories)
+                ? [...settings.allowed_directories]
+                : [];
+            $("outside-read-policy").value = settings.outside_read_policy || "ask";
+            renderAllowedDirectories();
             $("tts-enabled").checked = !audioOff && Boolean(settings.tts_enabled);
             $("stt-auto-send").checked = !audioOff && Boolean(settings.stt_auto_send);
             $("tts-enabled").disabled = audioOff;
@@ -3088,20 +3276,31 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         async function saveSettings(reload = true) {
             const status = $("settings-status");
+            const payload = {
+                ollama_endpoint: $("ollama-endpoint").value.trim(),
+                ollama_model: $("ollama-model").value,
+                system_prompt: $("system-prompt").value,
+                max_chats: Math.max(0, parseInt($("max-chats").value, 10) || 0),
+                max_age_days: Math.max(0, parseInt($("max-age-days").value, 10) || 0),
+                max_response_tokens: Math.max(0, parseInt($("max-response-tokens").value, 10) || 0),
+                response_timeout: parseFloat($("response-timeout").value) || 300,
+                stream_idle_timeout: parseFloat($("stream-idle-timeout").value) || 30,
+                tool_timeout: parseFloat($("tool-timeout").value) || 10,
+                tts_enabled: $("tts-enabled").checked,
+                stt_auto_send: $("stt-auto-send").checked,
+                theme: themeSelect.value,
+                show_history: showHistory.checked,
+            };
+            if (!toolsData?.directories_locked) {
+                payload.allowed_directories = allowedDirectories;
+            }
+            if (!toolsData?.outside_read_locked) {
+                payload.outside_read_policy = $("outside-read-policy").value;
+            }
             try {
                 settings = await api("/api/settings", {
                     method: "PUT",
-                    body: JSON.stringify({
-                        ollama_endpoint: $("ollama-endpoint").value.trim(),
-                        ollama_model: $("ollama-model").value,
-                        system_prompt: $("system-prompt").value,
-                        max_chats: Math.max(0, parseInt($("max-chats").value, 10) || 0),
-                        max_age_days: Math.max(0, parseInt($("max-age-days").value, 10) || 0),
-                        tts_enabled: $("tts-enabled").checked,
-                        stt_auto_send: $("stt-auto-send").checked,
-                        theme: themeSelect.value,
-                        show_history: showHistory.checked,
-                    }),
+                    body: JSON.stringify(payload),
                 });
                 fillSettingsForm();
                 if (reload) {

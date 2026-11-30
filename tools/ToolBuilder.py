@@ -18,12 +18,14 @@ def build_tools(
     policy_overrides: dict[str, str] | None = None,
     risk_policies: dict[str, str] | None = None,
     protected_paths: Iterable[str | Path] | None = None,
+    outside_read_policy: str = "deny",
 ) -> ToolHandle:
     """Zbuduj rejestr z wybranymi grupami narzędzi.
 
-    ``workspace_dir`` is the primary directory used for relative paths. Every
-    file tool is validated against ``workspace_dir`` plus optional
-    ``allowed_dirs``; paths escaping those roots are denied before execution.
+    ``workspace_dir`` is the primary directory used for relative paths and
+    writes. File writes are validated against ``workspace_dir`` plus optional
+    ``allowed_dirs``; reads may use absolute paths outside those roots and are
+    governed by ``outside_read_policy`` (``allow`` / ``ask`` / ``deny``).
 
     ``meta`` registers ``list_tools``, the introspection tool that lets the agent
     discover its own registry (names, short descriptions and - on request - full
@@ -47,6 +49,7 @@ def build_tools(
         policy_overrides=policy_overrides,
         risk_policies=risk_policies,
         protected_paths=protected_paths,
+        outside_read_policy=outside_read_policy,
     )
 
     # Rejestr narzędzi = single source of truth; list_tools musi być zarejestrowany
@@ -79,6 +82,7 @@ def build_tools(
         register_code_tools(
             tool_handle,
             workspace_dir=workspace_dir or (roots[0] if roots else None),
+            allowed_directories=roots,
         )
     if interactions:
         from tools.InteractionTools import register_interaction_tools

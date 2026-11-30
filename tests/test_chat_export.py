@@ -136,7 +136,7 @@ def test_export_strips_thinking_and_formats_interrupted_responses(tmp_path: Path
         assert "Tylko myślenie" not in content
         assert "Widoczna odpowiedź." in content
         assert "Częściowa odpowiedź" in content
-        assert "Odpowiedź została przerwana przez użytkownika" in content
+        assert "Odpowiedź została przerwana" in content
         assert "(brak treści odpowiedzi)" in content
 
 

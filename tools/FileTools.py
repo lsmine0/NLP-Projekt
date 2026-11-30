@@ -330,15 +330,18 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["path"],
             "risk": ("write",),
-            "path_args": ("path",),
+            "write_path_args": ("path",),
         },
         {
             "name": "read_file",
-            "description": "Reads the content of a UTF-8 text file.",
+            "description": (
+                "Reads the content of a UTF-8 text file. Absolute paths outside "
+                "the workspace are allowed after user approval."
+            ),
             "properties": {"path": path_property},
             "required": ["path"],
             "risk": ("read",),
-            "path_args": ("path",),
+            "read_path_args": ("path",),
         },
         {
             "name": "write_file",
@@ -354,7 +357,7 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["path", "content"],
             "risk": ("write", "destructive"),
-            "path_args": ("path",),
+            "write_path_args": ("path",),
         },
         {
             "name": "move_file",
@@ -375,7 +378,8 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["source", "destination"],
             "risk": ("write", "destructive"),
-            "path_args": ("source", "destination"),
+            "read_path_args": ("source",),
+            "write_path_args": ("destination",),
         },
         {
             "name": "delete_file",
@@ -383,17 +387,18 @@ def register_tools(tool_handle: ToolHandle) -> None:
             "properties": {"path": path_property},
             "required": ["path"],
             "risk": ("write", "destructive"),
-            "path_args": ("path",),
+            "write_path_args": ("path",),
         },
         {
             "name": "list_directory",
             "description": (
-                "Lists the immediate contents of a directory without recursion."
+                "Lists the immediate contents of a directory without recursion. "
+                "Absolute paths outside the workspace are allowed after approval."
             ),
             "properties": {"path": path_property},
             "required": ["path"],
             "risk": ("read",),
-            "path_args": ("path",),
+            "read_path_args": ("path",),
         },
         {
             "name": "search_in_files",
@@ -418,7 +423,7 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["path", "text"],
             "risk": ("read",),
-            "path_args": ("path",),
+            "read_path_args": ("path",),
         },
         {
             "name": "get_file_info",
@@ -433,7 +438,7 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["path"],
             "risk": ("read",),
-            "path_args": ("path",),
+            "read_path_args": ("path",),
         },
         {
             "name": "find_files",
@@ -484,7 +489,7 @@ def register_tools(tool_handle: ToolHandle) -> None:
             },
             "required": ["path"],
             "risk": ("read",),
-            "path_args": ("path",),
+            "read_path_args": ("path",),
         },       
     ]
 
