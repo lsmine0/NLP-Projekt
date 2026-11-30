@@ -97,7 +97,7 @@ def test_builder_and_shared_registry():
         images=False, interactions=False, meta=False,
     ).get_tools_list() == []
     # 18 bazowych + 2 obrazowe (#51) + ask_user + list_tools (introspekcja).
-    assert len(build_tools().get_tools_list()) == 22
+    assert len(build_tools().get_tools_list()) == 24
     tools = build_tools(files=False, web=False)
     flow = AgentFlow(tool_handle=tools)
     assert flow.ollama.ToolsHandle is flow.tools is tools

@@ -692,6 +692,7 @@
             border-radius: 8px;
             background: var(--bg-subtle);
         }
+        .msg-attachments.tool-images { margin: 6px 0; }
         .msg-attachments .missing {
             padding: 8px 10px;
             border-radius: 8px;
@@ -1601,6 +1602,24 @@
             return wrap;
         }
 
+        // #70: obrazy utworzone przez narzędzia (crop_image, resize_image) - z kontrolowanego
+        // endpointu załączników bieżącego czatu, także po ponownym otwarciu rozmowy.
+        function createToolImages(tools) {
+            if (!Array.isArray(tools) || !activeChatId) return null;
+            const images = tools.flatMap((item) => Array.isArray(item.attachments) ? item.attachments : [])
+                .filter((attachment) => attachment && attachment.id)
+                .map((attachment) => ({
+                    url: `/api/chats/${activeChatId}/attachments/${encodeURIComponent(attachment.id)}`,
+                    name: attachment.name
+                        ? `${attachment.name}${attachment.width ? ` (${attachment.width}×${attachment.height} px)` : ""}`
+                        : "",
+                }));
+            if (!images.length) return null;
+            const list = createAttachmentsElement(images);
+            list.classList.add("tool-images");
+            return list;
+        }
+
         function setModalWarning(element, message) {
             if (!element) return;
             element.textContent = message || "";
@@ -2224,6 +2243,8 @@
             if (sender === "agent") {
                 const activity = createToolActivity(tools);
                 if (activity) bubble.append(activity);
+                const toolImages = createToolImages(tools);
+                if (toolImages) bubble.append(toolImages);
             }
 
             if (parsed) {
@@ -2565,6 +2586,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             let streamThinking = "";
             let thinkingBox = null;
             let toolActivity = null;
+            let toolImages = null;
             const toolEvents = [];
             let failed = false;
 
@@ -2613,6 +2635,13 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     item.risk = Array.isArray(event.risk) ? event.risk : item.risk;
                     item.code = event.code || item.code;
                     toolActivity.replaceChildren(...toolEvents.map(createToolBadge));
+                }
+                if (Array.isArray(event.attachments) && event.attachments.length) {
+                    item.attachments = event.attachments;
+                    const images = createToolImages(toolEvents);
+                    if (toolImages) toolImages.remove();
+                    toolImages = images;
+                    if (toolImages) toolActivity.after(toolImages);
                 }
                 if (event.approval_id && event.approval_id === currentApprovalId) hideApproval();
                 if (event.type === "tool_result" && name === "ask_user" && currentQuestionId) hideQuestion();

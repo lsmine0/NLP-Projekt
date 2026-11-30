@@ -294,7 +294,8 @@ class ChatStore:
         if attachments:
             message["attachments"] = list(attachments)
         if tools:
-            # Presentation metadata only (name/source/risk/status), never arguments.
+            # Presentation metadata only (name/source/risk/status and IDs of images
+            # the tool created, #70), never arguments.
             message["tools"] = list(tools)
         chat["messages"].append(message)
         chat["updated_at"] = _now()

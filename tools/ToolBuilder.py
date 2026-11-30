@@ -61,6 +61,7 @@ def build_tools(
         register_tools(tool_handle)
     if images:
         # #51: inspekcja załączników po ID (zakres sesji - handlers.ToolHandle).
+        # #70: crop_image / resize_image (ryzyko "write" -> polityka zgód #53).
         from tools.ImageTools import register_tools as register_image_tools
 
         register_image_tools(tool_handle)

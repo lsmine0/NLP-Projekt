@@ -492,6 +492,14 @@ def chat(request: ChatRequest, http_request: Request = None):
         }
         if event.get("code"):
             fields["code"] = event["code"]
+        if event.get("attachments"):
+            # #70: obrazy utworzone przez narzędzie - tylko ID i metadane do wyświetlenia
+            # (GUI pobiera je z /api/chats/{chat_id}/attachments/{id}), bez ścieżek.
+            fields["attachments"] = [
+                {key: item.get(key) for key in ("id", "name", "mime_type", "width", "height")}
+                for item in event["attachments"]
+                if isinstance(item, dict) and item.get("id")
+            ]
         if event_type == "tool_start":
             collected.append(fields)
             return
