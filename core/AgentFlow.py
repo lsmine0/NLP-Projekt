@@ -16,15 +16,29 @@ from core.Interactions import (
 )
 from core.ToolPolicy import PreparedToolCall, safe_arguments
 import json
+import queue
 import re
+import threading
 import time
 import uuid
 from typing import Callable, Optional
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 
 DEFAULT_TOOL_CHARS = 1024
+MAX_CREATED_ATTACHMENTS = 4  # #70: limit obrazów z jednego wywołania narzędzia w zdarzeniu GUI
 DEFAULT_TOOL_TIMEOUT = 10
 DEFAULT_RESERVE_TOKENS = 8000
+DEFAULT_RESPONSE_TIMEOUT = 300.0
+DEFAULT_STREAM_IDLE_TIMEOUT = 30.0
+
+
+class StreamTimeoutError(RuntimeError):
+    """Przerwanie strumienia modelu przez limit ciszy albo czasu odpowiedzi."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 _THINK_OPEN_RE = re.compile(r"<think>.*\Z", re.IGNORECASE | re.DOTALL)
 _TOOL_RETRY_NUDGE = (
@@ -119,6 +133,10 @@ class AgentFlow:
         message_resolver: Optional[Callable[[list], list]] = None,
         interaction_broker: InteractionBroker | None = None,
         audit_log: AuditLog | None = None,
+        max_response_tokens: int = 0,
+        response_timeout: float = DEFAULT_RESPONSE_TIMEOUT,
+        stream_idle_timeout: float = DEFAULT_STREAM_IDLE_TIMEOUT,
+        tool_timeout: float | None = None,
     ):
         if provider is not None and tool_handle is None:
             tool_handle = provider.ToolsHandle
@@ -138,6 +156,12 @@ class AgentFlow:
         self.reserve_tokens = max(256, int(reserve_tokens))
         self.max_context_tokens = 2048
         self.max_tool_calls = max(1, int(max_tool_calls))
+        # 0 = auto: dotychczasowe reserve_tokens. Wartość dodatnia to twardy
+        # limit tokenów odpowiedzi niezależny od rozmiaru kontekstu.
+        self.max_response_tokens = max(0, int(max_response_tokens))
+        self.response_timeout = max(0.1, float(response_timeout))
+        self.stream_idle_timeout = max(0.1, float(stream_idle_timeout))
+        self.tool_timeout = None if tool_timeout is None else max(0.1, float(tool_timeout))
 
         self.context: list = []
         if system_prompt:
@@ -198,6 +222,21 @@ class AgentFlow:
                 f"reserve={self.reserve_tokens}, "
                 f"max_context={self.max_context_tokens}"
             )
+
+    def _MaxTokens(self) -> int:
+        return self.max_response_tokens or self.reserve_tokens
+
+    def _PreservePartialAnswer(self, answer: str) -> bool:
+        """Zapisz widoczną część odpowiedzi po timeoucie/urwanym strumieniu.
+
+        Dzięki temu kolejna tura ma spójny kontekst (user -> assistant), zamiast
+        dwóch wiadomości użytkownika pod rząd.
+        """
+        if not self._VisibleText(answer):
+            return False
+        Contx.ContextHandle.Add(self.context, answer, role="assistant")
+        self._last_answer = answer
+        return True
 
     def _SummarizeOldHistory(self, old_messages: list) -> Optional[str]:
         summary_budget = max(1024, int(self.num_ctx * 7 // 8))
@@ -293,6 +332,42 @@ class AgentFlow:
             "risk": list(prepared.risk),
         }
 
+    def _CreatedAttachments(self, prepared: PreparedToolCall, raw_result: str) -> list[dict]:
+        """Metadane załączników utworzonych przez narzędzie - do zdarzenia tool_result (#70).
+
+        Narzędzie zgłasza je w ``result.created_attachment_ids``. Ufamy tylko
+        wbudowanym narzędziom i tylko ID, które istnieją w magazynie bieżącego
+        czatu; na zewnątrz idą wyłącznie metadane, nigdy ścieżki.
+        """
+        if prepared.spec.source != "builtin":
+            return []
+        scope = self.session_scope or {}
+        store, chat_id = scope.get("attachment_store"), scope.get("chat_id")
+        if store is None or chat_id is None:
+            return []
+        try:
+            payload = json.loads(raw_result)
+        except (TypeError, ValueError):
+            return []
+        result = payload.get("result") if isinstance(payload, dict) else None
+        ids = result.get("created_attachment_ids") if isinstance(result, dict) else None
+        if not isinstance(ids, list):
+            return []
+        created: list[dict] = []
+        for attachment_id in ids[:MAX_CREATED_ATTACHMENTS]:
+            try:
+                attachment = store.get(chat_id, attachment_id)
+            except (ValueError, OSError):
+                continue
+            created.append({
+                "id": attachment.id,
+                "name": attachment.name,
+                "mime_type": attachment.mime,
+                "width": attachment.width,
+                "height": attachment.height,
+            })
+        return created
+
     def _AddToolResult(self, call: dict, raw_result: str) -> None:
         result, truncated = Contx.ContextHandle.TruncateJson(
             raw_result, DEFAULT_TOOL_CHARS // 4
@@ -387,7 +462,7 @@ class AgentFlow:
         # i często prowokowała model do dalszego rozpisywania JSON-a.
         messages.append(Contx.ContextHandle.Create(_TOOL_JSON_CORRECTION_NUDGE, role="system"))
         try:
-            response = chat(messages=messages, max_tokens=self.reserve_tokens)
+            response = chat(messages=messages, max_tokens=self._MaxTokens())
             return response.choices[0].message
         except Exception:
             Logger.printWarning("Ponowienie po tekstowym tool callu nie powiodło się.")
@@ -403,7 +478,7 @@ class AgentFlow:
             return ""
         messages = list(self._ApiMessages(self.context))
         messages.append(Contx.ContextHandle.Create(_TOOL_RETRY_NUDGE, role="system"))
-        base = {"messages": messages, "max_tokens": self.reserve_tokens}
+        base = {"messages": messages, "max_tokens": self._MaxTokens()}
         try:
             # Wyłączamy thinking, jeśli provider to obsługuje. Gdy endpoint odrzuci
             # extra_body, ponawiamy zwykłym wywołaniem bez narzędzi.
@@ -422,19 +497,103 @@ class AgentFlow:
             return ""
         return content if self._VisibleText(content) else ""
 
-    def _RunWithTimeout(self, function, *args) -> tuple[bool, str | None]:
-        """Run a tool without waiting for a hung worker after the timeout."""
-        executor = ThreadPoolExecutor(max_workers=1)
-        try:
-            future = executor.submit(function, *args)
+    def _ChatStreamWithWatchdog(self, messages: list, **kwargs):
+        """Iteruj strumień providera z limitem ciszy i łącznym limitem czasu.
+
+        Provider może zawiesić się przed pierwszym chunkiem albo przestać
+        wysyłać dane bez zamykania połączenia. Wątek roboczy jest daemonem, więc
+        porzucony odczyt nie blokuje zamknięcia CLI/GUI ani procesu.
+        """
+        chunks: queue.Queue = queue.Queue()
+        stop = threading.Event()
+        stream_holder: list = []
+
+        def worker() -> None:
             try:
-                return True, future.result(timeout=DEFAULT_TOOL_TIMEOUT)
-            except FutTimeout:
-                return False, None
+                stream = self.ollama.ChatStream(messages=messages, **kwargs)
+                stream_holder.append(stream)
+                for chunk in stream:
+                    if stop.is_set():
+                        break
+                    chunks.put(("chunk", chunk))
+                chunks.put(("end", None))
+            except BaseException:
+                chunks.put(("error", None))
+
+        thread = threading.Thread(
+            target=worker, name="agent-chat-stream", daemon=True
+        )
+        thread.start()
+        deadline = time.monotonic() + self.response_timeout
+        last_chunk_at = time.monotonic()
+        try:
+            while True:
+                now = time.monotonic()
+                total_left = deadline - now
+                if total_left <= 0:
+                    raise StreamTimeoutError(
+                        "timeout",
+                        "Przekroczono limit czasu odpowiedzi "
+                        f"({self.response_timeout:.0f} s).",
+                    )
+                idle_left = self.stream_idle_timeout - (now - last_chunk_at)
+                if idle_left <= 0:
+                    raise StreamTimeoutError(
+                        "idle_timeout",
+                        "Model nie wysyłał odpowiedzi przez "
+                        f"{self.stream_idle_timeout:.0f} s.",
+                    )
+                try:
+                    kind, payload = chunks.get(
+                        timeout=min(idle_left, total_left)
+                    )
+                except queue.Empty:
+                    continue
+                if kind == "chunk":
+                    last_chunk_at = time.monotonic()
+                    yield payload
+                elif kind == "error":
+                    raise RuntimeError("Strumień modelu został przerwany.")
+                else:
+                    return
         finally:
-            # Do not block the agent/UI on a stuck network call. The worker may
-            # finish in the background; its result is intentionally ignored.
-            executor.shutdown(wait=False, cancel_futures=True)
+            stop.set()
+            for stream in stream_holder:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+
+    def _RunWithTimeout(self, function, *args) -> tuple[bool, str | None]:
+        """Uruchom narzędzie bez blokowania agenta na zawieszonym workerze.
+
+        Wątek jest daemonem, a wynik po timeoucie jest celowo ignorowany.
+        Dzięki temu późny worker nie modyfikuje kontekstu i nie opóźnia
+        zamknięcia procesu.
+        """
+        results: queue.Queue = queue.Queue(maxsize=1)
+
+        def worker() -> None:
+            try:
+                results.put((True, function(*args)))
+            except BaseException:
+                results.put((False, None))
+
+        thread = threading.Thread(
+            target=worker, name="agent-tool-worker", daemon=True
+        )
+        thread.start()
+        timeout = (
+            float(self.tool_timeout)
+            if self.tool_timeout is not None
+            else float(DEFAULT_TOOL_TIMEOUT)
+        )
+        try:
+            return results.get(timeout=timeout)
+        except queue.Empty:
+            return False, None
 
     def _AuditDecision(
         self,
@@ -831,13 +990,17 @@ class AgentFlow:
                 f"Tool result: {prepared.name} status={'ok' if success else 'error'} "
                 f"duration_ms={duration_ms}"
             )
-            yield {
+            event = {
                 "type": "tool_result",
                 "status": "ok" if success else "error",
                 "approval_id": approval_id,
                 "duration_ms": duration_ms,
                 **self._ToolFields(prepared),
             }
+            created = self._CreatedAttachments(prepared, raw_result) if success else []
+            if created:
+                event["attachments"] = created
+            yield event
             self._AddToolResult(call, raw_result)
 
     def Run(self, user_input) -> str:
@@ -871,7 +1034,7 @@ class AgentFlow:
 
             response = self.ollama.Chat(
                 messages=api_messages,
-                max_tokens=self.reserve_tokens,
+                max_tokens=self._MaxTokens(),
             )
             # Kalibracja ratio po referencjach, nie po megabajtach base64 (#51).
             self._CalibrateTokens(self.context, response)
@@ -971,6 +1134,7 @@ class AgentFlow:
             tool_slots: dict[int, dict] = {}
             tool_order: list[int] = []
             last_chunk = None
+            finish_reason = None
             # #51: payload = kopia z data URL; self.context zostaje referencjami (ID).
             api_messages = list(self._ApiMessages(self.context))
             if tool_json_retry_pending:
@@ -978,29 +1142,77 @@ class AgentFlow:
                     Contx.ContextHandle.Create(_TOOL_JSON_CORRECTION_NUDGE, role="system")
                 )
                 tool_json_retry_pending = False
-            for chunk in self.ollama.ChatStream(
-                messages=api_messages,
-                max_tokens=self.reserve_tokens,
-                auto_budget=False,
-            ):
-                last_chunk = chunk
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                reasoning = getattr(delta, "reasoning", None) or getattr(delta, "reasoning_content", None)
-                if reasoning:
-                    yield {"type": "thinking", "text": reasoning} if as_events else reasoning
-                text = delta.content
-                if text:
-                    yield {"type": "token", "text": text} if as_events else text
-                    answer_parts.append(text)
-                fragments = getattr(delta, "tool_calls", None)
-                if fragments:
-                    for fragment in fragments:
-                        _MergeToolCallFragment(tool_slots, tool_order, fragment)
+            try:
+                for chunk in self._ChatStreamWithWatchdog(
+                    api_messages,
+                    max_tokens=self._MaxTokens(),
+                    auto_budget=False,
+                ):
+                    last_chunk = chunk
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    finish_reason = (
+                        getattr(choice, "finish_reason", None) or finish_reason
+                    )
+                    delta = choice.delta
+                    reasoning = getattr(delta, "reasoning", None) or getattr(delta, "reasoning_content", None)
+                    if reasoning:
+                        yield {"type": "thinking", "text": reasoning} if as_events else reasoning
+                    text = delta.content
+                    if text:
+                        yield {"type": "token", "text": text} if as_events else text
+                        answer_parts.append(text)
+                    fragments = getattr(delta, "tool_calls", None)
+                    if fragments:
+                        for fragment in fragments:
+                            _MergeToolCallFragment(tool_slots, tool_order, fragment)
+            except StreamTimeoutError as error:
+                answer = "".join(answer_parts)
+                self._PreservePartialAnswer(answer)
+                Logger.printWarning(str(error))
+                if as_events:
+                    yield {"type": "error", "message": str(error)}
+                    yield {"type": "stream_end", "reason": error.reason}
+                else:
+                    raise
+                return
+            except Exception:
+                answer = "".join(answer_parts)
+                self._PreservePartialAnswer(answer)
+                Logger.printError("Strumień modelu został przerwany.")
+                if as_events:
+                    yield {"type": "error", "message": "Strumień modelu został przerwany."}
+                    yield {"type": "stream_end", "reason": "broken"}
+                else:
+                    raise
+                return
             self._CalibrateTokens(self.context, last_chunk)
             answer = "".join(answer_parts)
             tool_call_dicts = [tool_slots[key] for key in tool_order]
+
+            if (
+                finish_reason == "length"
+                and not tool_call_dicts
+                and self._VisibleText(answer)
+                and as_events
+            ):
+                yield {
+                    "type": "warning",
+                    "message": (
+                        "Odpowiedź została obcięta do skonfigurowanego limitu "
+                        "tokenów."
+                    ),
+                }
+                yield {"type": "stream_end", "reason": "length"}
+            elif finish_reason in ("content_filter", "error") and as_events:
+                yield {
+                    "type": "error",
+                    "message": "Model zatrzymał generowanie odpowiedzi.",
+                }
+                yield {"type": "stream_end", "reason": "blocked"}
+                return
+
             if not tool_call_dicts:
                 detected = self._ExtractToolJson(answer)
                 if detected and as_events:
@@ -1087,6 +1299,20 @@ class AgentFlow:
                                 "Spróbuj ponownie."
                             ),
                         }
+                        yield {"type": "stream_end", "reason": "empty"}
+                    return
+                if not self._VisibleText(answer) and not tool_call_dicts:
+                    Logger.printWarning("Model zakończył strumień bez odpowiedzi.")
+                    self._last_answer = ""
+                    if as_events:
+                        yield {
+                            "type": "error",
+                            "message": (
+                                "Model nie zwrócił żadnej odpowiedzi. "
+                                "Spróbuj ponownie."
+                            ),
+                        }
+                        yield {"type": "stream_end", "reason": "empty"}
                     return
                 self._last_answer = answer
                 if answer.strip():

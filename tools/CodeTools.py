@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from tempfile import TemporaryDirectory
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from core import Logger
 from handlers.ToolHandle import ToolHandle, current_tool_authority
@@ -86,22 +86,45 @@ def _resolve_workspace_root(workspace_dir: str | Path | None = None) -> Path:
     return raw_workspace.resolve()
 
 
-def _resolve_workspace_path(path: str | Path, workspace_dir: str | Path | None = None) -> Path:
+def _resolve_workspace_path(
+    path: str | Path,
+    workspace_dir: str | Path | None = None,
+    allowed_directories: Iterable[str | Path] | None = None,
+) -> Path:
     if not isinstance(path, (str, Path)):
         raise TypeError("Path must be a string or Path.")
     if not str(path).strip():
         raise ValueError("Path cannot be empty.")
 
     workspace_root = _resolve_workspace_root(workspace_dir)
+    roots = [workspace_root]
+    for raw in allowed_directories or ():
+        root = Path(raw).expanduser().resolve(strict=False)
+        if root not in roots:
+            roots.append(root)
     raw_path = Path(path)
     candidate = raw_path if raw_path.is_absolute() else (workspace_root / raw_path)
 
-    if _has_symlink_component(candidate, stop_at=workspace_root):
+    def matching_root(value: Path) -> Path | None:
+        return next(
+            (root for root in roots if value == root or root in value.parents),
+            None,
+        )
+
+    root = matching_root(candidate)
+    if root is None:
+        raise PermissionError(
+            f"Path '{path}' is outside the workspace and allowed directories."
+        )
+    if _has_symlink_component(candidate, stop_at=root):
         raise PermissionError(f"Symlinks are not allowed: {path}")
     resolved = candidate.resolve()
-    if not resolved.is_relative_to(workspace_root):
-        raise PermissionError(f"Path '{path}' is outside the workspace directory '{workspace_root}'.")
-    if _has_symlink_component(resolved, stop_at=workspace_root):
+    root = matching_root(resolved)
+    if root is None:
+        raise PermissionError(
+            f"Path '{path}' is outside the workspace and allowed directories."
+        )
+    if _has_symlink_component(resolved, stop_at=root):
         raise PermissionError(f"Symlinks are not allowed: {path}")
     return resolved
 
@@ -141,12 +164,13 @@ def edit_file(
     target: str = "",
     replacement: str = "",
     workspace_dir: str | Path | None = None,
+    allowed_directories: Iterable[str | Path] | None = None,
 ) -> dict[str, Any]:
-    """Tworzy nowy plik kodu (gdy ``target=''``) lub edytuje unikalny fragment istniejącego pliku w ``workspace_dir``."""
+    """Tworzy lub edytuje plik w workspace albo dozwolonym katalogu zapisu."""
     if not isinstance(target, str) or not isinstance(replacement, str):
         return {"success": False, "error": "Target and replacement must be strings."}
 
-    file_path = _resolve_workspace_path(path, workspace_dir)
+    file_path = _resolve_workspace_path(path, workspace_dir, allowed_directories)
 
     if not file_path.exists():
         if not target:
@@ -437,6 +461,7 @@ def register_code_tools(
     tool_handle: ToolHandle,
     *,
     workspace_dir: str | Path | None = None,
+    allowed_directories: Iterable[str | Path] | None = None,
     allow_execution: bool = False,
     approval_callback: Callable[[str], bool] | None = None,
     max_runtime: float = MAX_REGISTERED_TIMEOUT,
@@ -449,7 +474,13 @@ def register_code_tools(
     """
 
     def _edit_file_tool(path: str, target: str = "", replacement: str = "") -> dict[str, Any]:
-        return edit_file(path, target, replacement, workspace_dir=workspace_dir)
+        return edit_file(
+            path,
+            target,
+            replacement,
+            workspace_dir=workspace_dir,
+            allowed_directories=allowed_directories,
+        )
 
     def _run_python_tool(
         code: str, timeout: float = DEFAULT_TIMEOUT, language: str = "python"
@@ -495,7 +526,7 @@ def register_code_tools(
         required=["path", "replacement"],
         function=_edit_file_tool,
         risk=("write", "destructive"),
-        path_args=("path",),
+        write_path_args=("path",),
     )
     tool_handle.create_tool(
         name="run_python",

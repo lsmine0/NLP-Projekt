@@ -72,7 +72,7 @@ def test_main_build_tools_registers_all_tools() -> None:
     tools = app_main.build_tools()
     assert isinstance(tools, ToolHandle)
     # 18 tools bazowych + 2 obrazowe (#51) + ask_user + list_tools (#introspekcja).
-    assert len(tools.get_tools_list()) == 22
+    assert len(tools.get_tools_list()) == 24
     assert "list_tools" in {t["function"]["name"] for t in tools.get_tools_list()}
 
 

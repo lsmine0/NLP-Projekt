@@ -181,6 +181,32 @@ def normalize_tool_path(
     return resolved
 
 
+def normalize_read_path(
+    value: Any,
+    *,
+    primary_root: Path | None = None,
+) -> Path:
+    """Normalize a read path without restricting it to write roots.
+
+    Reads may target absolute paths anywhere on disk; relative paths still use
+    the workspace as their base. Callers must separately enforce protected
+    application paths.
+    """
+
+    if not isinstance(value, (str, Path)):
+        raise ValueError("Path must be a string or Path.")
+    text = str(value).strip()
+    if not text:
+        raise ValueError("Path cannot be empty.")
+    if "\x00" in text:
+        raise ValueError("Path contains a null byte.")
+
+    raw = Path(text).expanduser()
+    base = primary_root or Path.cwd()
+    candidate = raw if raw.is_absolute() else (base / raw)
+    return candidate.resolve(strict=False)
+
+
 def redact_text(value: str) -> str:
     text = value
     for pattern in _SECRET_VALUE_RES:
@@ -298,6 +324,8 @@ class ToolSpec:
     server: str | None = None
     remote_name: str | None = None
     path_args: tuple[str, ...] = ()
+    read_path_args: tuple[str, ...] = ()
+    write_path_args: tuple[str, ...] = ()
     kind: str = "tool"
     description: str = ""
 
@@ -312,12 +340,24 @@ class ToolSpec:
             "policy",
             normalize_policy(self.policy),
         )
-        if self.path_args is None:
-            object.__setattr__(self, "path_args", ())
-        elif isinstance(self.path_args, str):
-            object.__setattr__(self, "path_args", (self.path_args,))
-        else:
-            object.__setattr__(self, "path_args", tuple(str(item) for item in self.path_args))
+        def normalize_args(value: Any) -> tuple[str, ...]:
+            if value is None:
+                return ()
+            if isinstance(value, str):
+                return (value,)
+            return tuple(str(item) for item in value)
+
+        object.__setattr__(self, "path_args", normalize_args(self.path_args))
+        object.__setattr__(
+            self, "read_path_args", normalize_args(self.read_path_args)
+        )
+        object.__setattr__(
+            self, "write_path_args", normalize_args(self.write_path_args)
+        )
+        # Zgodność wsteczna: stare narzędzia z samym `path_args` traktujemy
+        # jak zapis, żeby nie poszerzyć przypadkiem ich uprawnień.
+        if not self.read_path_args and not self.write_path_args and self.path_args:
+            object.__setattr__(self, "write_path_args", self.path_args)
 
     @property
     def destructive(self) -> bool:

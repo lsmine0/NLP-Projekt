@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable
 import asyncio
 import json
 import os
 import re
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -63,8 +65,21 @@ class ApiState:
     audio_enabled: bool
     runtime: object
     sessions: dict = field(default_factory=dict)
+    runs: dict = field(default_factory=dict)
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
+
+
+def _runs(state) -> dict:
+    """Per-chat tokens; compatibility for lightweight test states."""
+    runs = getattr(state, "runs", None)
+    if not isinstance(runs, dict):
+        runs = {}
+        try:
+            state.runs = runs
+        except Exception:
+            pass
+    return runs
 
 
 def _state(request=None):
@@ -83,6 +98,7 @@ class ChatRequest(BaseModel):
     chat_id: str | None = None
     message: str = ""
     attachments: list[str] = Field(default_factory=list)  # ID z POST /api/attachments
+    retry: bool = False
 
 
 class MermaidRepairRequest(BaseModel):
@@ -164,14 +180,42 @@ def public_attachment(attachment: Attachment) -> dict:
 def public_settings(settings: dict, request: Request = None) -> dict:
     state = _state(request)
     audio_enabled = state.audio_enabled
-    configuration = model_configuration(state)
-    if state.runtime is not None:
-        settings = dict(settings)
-        if not configuration['endpoint_editable']:
-            settings['ollama_endpoint'] = state.runtime.config.endpoint
-        if not configuration['model_editable']:
-            settings['ollama_model'] = (
-                state.runtime.config.model or settings.get('ollama_model', '')
+configuration = model_configuration(state)
+
+if state.runtime is not None:
+    config = getattr(state.runtime, "config", None)
+
+    settings = dict(settings)
+
+    if getattr(state.runtime, "config_locked", False):
+        settings["ollama_endpoint"] = state.runtime.config.endpoint
+        settings["ollama_model"] = (
+            state.runtime.config.model or settings.get("ollama_model", "")
+        )
+    else:
+        if not configuration["endpoint_editable"]:
+            settings["ollama_endpoint"] = state.runtime.config.endpoint
+
+        if not configuration["model_editable"]:
+            settings["ollama_model"] = (
+                state.runtime.config.model or settings.get("ollama_model", "")
+            )
+
+    if os.environ.get("NLP_ALLOWED_DIRS") and config is not None:
+        settings = dict(
+            settings,
+            allowed_directories=[
+                str(path)
+                for path in getattr(config, "allowed_directories", ())
+                if path != getattr(config, "workspace", None)
+            ],
+        )
+
+    if os.environ.get("NLP_OUTSIDE_READ_POLICY") and config is not None:
+        settings = dict(
+            settings,
+            outside_read_policy=config.outside_read_policy,
+        )
             )
     return {
         **{k: v for k, v in settings.items() if k in SettingsStore.defaults()},
@@ -219,6 +263,7 @@ def run_cleanup(request: Request = None) -> None:
     broker = state.interaction_broker
     for chat_id in store.cleanup(cfg["max_chats"], cfg["max_age_days"]):
         sessions.pop(chat_id, None)
+        _runs(state).pop(chat_id, None)
         attachment_store.delete_for_chat(chat_id)
         if broker is not None:
             broker.cancel_chat(chat_id)
@@ -352,60 +397,151 @@ def put_settings(changes: dict, request: Request = None):
         return error("Adres serwera nie może być pusty.")
     if "system_prompt" in changes and not isinstance(changes["system_prompt"], str):
         return error("Prompt systemowy musi być tekstem.")
-    stored_settings = settings_store.get()
-    current_model = (
-        state.runtime.config.model
-        if state.runtime is not None and not config['model_editable']
-        else stored_settings.get('ollama_model', '')
-    )
-    current_endpoint = (
-        state.runtime.config.endpoint
-        if state.runtime is not None and not config['endpoint_editable']
-        else stored_settings.get('ollama_endpoint', '')
-    )
-    candidate_provider = None
-    endpoint_changed = (
-        'ollama_endpoint' in changes
-        and changes['ollama_endpoint'] != current_endpoint
-    )
-    if (
-        'ollama_model' in changes
-        and changes['ollama_model']
-        and changes['ollama_model'] != current_model
-        and config['model_editable']
-        and state.runtime is not None
-    ):
-        provider = state.runtime.provider
-        if endpoint_changed and callable(state.runtime.provider_factory):
-            candidate_settings = dict(stored_settings, **changes)
-            try:
-                candidate_provider = state.runtime.provider_factory(candidate_settings)
-            except Exception as exc:
-                Logger.printWarning(
-                    f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
-                )
-                return error('Provider modelu jest niedostępny.', 502)
-            provider = candidate_provider
+
+stored_settings = settings_store.get()
+current_model = (
+    state.runtime.config.model
+    if state.runtime is not None and not config['model_editable']
+    else stored_settings.get('ollama_model', '')
+)
+current_endpoint = (
+    state.runtime.config.endpoint
+    if state.runtime is not None and not config['endpoint_editable']
+    else stored_settings.get('ollama_endpoint', '')
+)
+candidate_provider = None
+endpoint_changed = (
+    'ollama_endpoint' in changes
+    and changes['ollama_endpoint'] != current_endpoint
+)
+if (
+    'ollama_model' in changes
+    and changes['ollama_model']
+    and changes['ollama_model'] != current_model
+    and config['model_editable']
+    and state.runtime is not None
+):
+    provider = state.runtime.provider
+    if endpoint_changed and callable(state.runtime.provider_factory):
+        candidate_settings = dict(stored_settings, **changes)
         try:
-            names = [model.id for model in provider.GetModels()]
+            candidate_provider = state.runtime.provider_factory(candidate_settings)
         except Exception as exc:
-            if candidate_provider is not None:
-                candidate_provider.close()
-                if candidate_provider in state.runtime.providers:
-                    state.runtime.providers.remove(candidate_provider)
             Logger.printWarning(
-                f'Nie można pobrać listy modeli ({type(exc).__name__}).'
+                f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
             )
             return error('Provider modelu jest niedostępny.', 502)
-        if changes['ollama_model'] not in names:
-            if candidate_provider is not None:
-                candidate_provider.close()
-                if candidate_provider in state.runtime.providers:
-                    state.runtime.providers.remove(candidate_provider)
-            return error('Wybrany model nie jest dostępny na serwerze.', 400)
+        provider = candidate_provider
+    try:
+        names = [model.id for model in provider.GetModels()]
+    except Exception as exc:
+        if candidate_provider is not None:
+            candidate_provider.close()
+            if candidate_provider in state.runtime.providers:
+                state.runtime.providers.remove(candidate_provider)
+        Logger.printWarning(
+            f'Nie można pobrać listy modeli ({type(exc).__name__}).'
+        )
+        return error('Provider modelu jest niedostępny.', 502)
+    if changes['ollama_model'] not in names:
+        if candidate_provider is not None:
+            candidate_provider.close()
+            if candidate_provider in state.runtime.providers:
+                state.runtime.providers.remove(candidate_provider)
+        return error('Wybrany model nie jest dostępny na serwerze.', 400)
+
+if "max_response_tokens" in changes:
+    try:
+        tokens = int(changes["max_response_tokens"])
+    except (TypeError, ValueError):
+        return error("Limit tokenów odpowiedzi musi być liczbą całkowitą.")
+    if not 0 <= tokens <= 131072:
+        return error("Limit tokenów odpowiedzi musi być liczbą 0..131072.")
+    changes = dict(changes, max_response_tokens=tokens)
+
+for key, label in (
+    ("response_timeout", "Timeout odpowiedzi"),
+    ("stream_idle_timeout", "Timeout ciszy strumienia"),
+    ("tool_timeout", "Timeout narzędzia"),
+):
+    if key not in changes:
+        continue
+    try:
+        value = float(changes[key])
+    except (TypeError, ValueError):
+        return error(f"{label} musi być liczbą.")
+    if not 0 < value <= 86400:
+        return error(f"{label} musi być liczbą większą od 0 (maks. 86400 s).")
+    changes = dict(changes, **{key: value})
+
+if "allowed_directories" in changes:
+    if os.environ.get("NLP_ALLOWED_DIRS"):
+        return error(
+            "Katalogi robocze są ustawione przez NLP_ALLOWED_DIRS. "
+            "Zmień zmienną środowiskową i uruchom aplikację ponownie."
+        )
+    raw_directories = changes["allowed_directories"]
+    if not isinstance(raw_directories, list):
+        return error("Lista katalogów roboczych musi być tablicą ścieżek.")
+    config = getattr(state.runtime, "config", None)
+    base = getattr(config, "workspace", None) or Path.cwd()
+    resolved_directories: list[str] = []
+    for item in raw_directories:
+        if not isinstance(item, str) or not item.strip():
+            return error("Każdy katalog roboczy musi być niepustą ścieżką.")
+        path = Path(item).expanduser()
+        if not path.is_absolute():
+            path = base / path
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            return error(f"Katalog nie istnieje: {item}")
+        if not resolved.is_dir():
+            return error(f"Ścieżka nie jest katalogiem: {item}")
+        text = str(resolved)
+        if text not in resolved_directories:
+            resolved_directories.append(text)
+    changes = dict(changes, allowed_directories=resolved_directories)
+
+if "outside_read_policy" in changes:
+    if os.environ.get("NLP_OUTSIDE_READ_POLICY"):
+        return error(
+            "Polityka odczytu poza workspace jest ustawiona przez "
+            "NLP_OUTSIDE_READ_POLICY."
+        )
+    policy = normalize_policy(changes["outside_read_policy"])
+    if policy is None:
+        return error("Polityka odczytu musi być allow, ask lub deny.")
+    changes = dict(changes, outside_read_policy=policy)
+
     settings = settings_store.update(changes)
-    if any(key in changes for key in ("ollama_endpoint", "ollama_model", "system_prompt")):
+    if "allowed_directories" in changes or "outside_read_policy" in changes:
+        handle = _runtime_tool_handle(request)
+        if handle is not None:
+            config = getattr(state.runtime, "config", None)
+            workspace = getattr(config, "workspace", None) or Path.cwd()
+            directories = [workspace] + [
+                Path(item) for item in settings.get("allowed_directories", [])
+            ]
+            handle.configure_security(
+                allowed_directories=directories,
+                primary_root=workspace,
+                outside_read_policy=settings.get("outside_read_policy", "ask"),
+            )
+    if any(
+        key in changes
+        for key in (
+            "ollama_endpoint",
+            "ollama_model",
+            "system_prompt",
+            "max_response_tokens",
+            "response_timeout",
+            "stream_idle_timeout",
+            "tool_timeout",
+        )
+    ):
         sessions.clear()
+        _runs(state).clear()
         if state.interaction_broker is not None:
             state.interaction_broker.cancel_all_pending()
             state.interaction_broker.clear_session_allows()
@@ -458,6 +594,33 @@ def get_chat(chat_id: str, request: Request = None):
         return store.get(chat_id)
     except KeyError:
         return error("Nie znaleziono czatu.", 404)
+
+
+@router.get("/api/chats/{chat_id}/export")
+def export_chat(chat_id: str, format: str = "md", request: Request = None):
+    state = _state(request)
+    store = state.store
+    attachment_store = state.attachment_store
+    try:
+        exported = store.export_chat(
+            chat_id, format, attachment_store=attachment_store
+        )
+    except ValueError as exc:
+        return error(str(exc), 400, "invalid_format")
+    except KeyError:
+        return error("Nie znaleziono czatu.", 404)
+    return Response(
+        content=exported.content.encode("utf-8"),
+        media_type=exported.media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{exported.filename}"; '
+                f"filename*=UTF-8''{quote(exported.filename)}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.delete("/api/chats/{chat_id}")
@@ -546,19 +709,36 @@ def chat(request: ChatRequest, http_request: Request = None):
     state = _state(http_request)
     store = state.store
     attachment_store = state.attachment_store
+    runs = _runs(state)
     message = request.message.strip()
     attachment_ids = list(dict.fromkeys(request.attachments))
-    if not message and not attachment_ids:
-        return error("Wiadomość jest pusta.")
-    if len(attachment_ids) > Attachments.MAX_PER_MESSAGE:
-        return error(
-            f"Za dużo załączników (maks. {Attachments.MAX_PER_MESSAGE}).", 400, "too_many"
-        )
-
     chat_id = request.chat_id
+    retry = bool(request.retry)
+    if retry and not chat_id:
+        return error("Ponowienie wymaga istniejącego czatu.", 400, "retry_unavailable")
+
     try:
         if chat_id:
             store.get(chat_id)
+        if retry:
+            # Unieważnij ewentualny stary generator, zanim usuniemy <stopped/>.
+            runs[chat_id] = uuid.uuid4().hex
+            try:
+                rewound = store.rewind_for_retry(chat_id)
+            except ValueError as exc:
+                return error(str(exc), 409, "retry_unavailable")
+            message = str(rewound["content"]).strip()
+            attachment_ids = list(dict.fromkeys(rewound["attachments"]))
+            # Nowa sesja wczyta historię bez usuniętej, przerwanej odpowiedzi.
+            state.sessions.pop(chat_id, None)
+        if not message and not attachment_ids:
+            return error("Wiadomość jest pusta.")
+        if len(attachment_ids) > Attachments.MAX_PER_MESSAGE:
+            return error(
+                f"Za dużo załączników (maks. {Attachments.MAX_PER_MESSAGE}).",
+                400,
+                "too_many",
+            )
         check_attachments(chat_id, attachment_ids, http_request)
         created = not chat_id
         if created:
@@ -571,6 +751,9 @@ def chat(request: ChatRequest, http_request: Request = None):
         return error("Nie znaleziono czatu.", 404)
     except AttachmentError as exc:
         return attachment_error(exc)
+    append_user = not retry
+    run_token = uuid.uuid4().hex
+    runs[chat_id] = run_token
 
     try:
         agent = get_agent(chat_id, http_request)
@@ -610,6 +793,14 @@ def chat(request: ChatRequest, http_request: Request = None):
         }
         if event.get("code"):
             fields["code"] = event["code"]
+        if event.get("attachments"):
+            # #70: obrazy utworzone przez narzędzie - tylko ID i metadane do wyświetlenia
+            # (GUI pobiera je z /api/chats/{chat_id}/attachments/{id}), bez ścieżek.
+            fields["attachments"] = [
+                {key: item.get(key) for key in ("id", "name", "mime_type", "width", "height")}
+                for item in event["attachments"]
+                if isinstance(item, dict) and item.get("id")
+            ]
         if event_type == "tool_start":
             collected.append(fields)
             return
@@ -621,11 +812,27 @@ def chat(request: ChatRequest, http_request: Request = None):
 
     async def events():
         yield json.dumps({"type": "chat_id", "id": chat_id}) + "\n"
-        store.append(chat_id, "user", message, attachments=[a.id for a in bound])
+        if append_user:
+            store.append(chat_id, "user", message, attachments=[a.id for a in bound])
         reply: list[str] = []
         thinking: list[str] = []
         tools: list[dict] = []
         completed = False
+        hard_timeout = False
+        end_reason = None
+        interrupted = False
+        last_event_at = time.monotonic()
+        runtime_config = getattr(state.runtime, "config", None)
+        # Watchdog GUI jest ostatnią linią obrony dla agentów, które nie kończą
+        # generatora (np. zawieszony provider). Heartbeaty zgód/pytań liczą się
+        # jako aktywność, więc oczekiwanie na decyzję użytkownika nie jest cięte.
+        idle_limit = max(
+            0.05, float(getattr(runtime_config, "stream_idle_timeout", 30) or 30)
+        )
+        tool_limit = max(
+            0.05, float(getattr(runtime_config, "tool_timeout", 10) or 10)
+        )
+        hard_idle_limit = max(idle_limit, tool_limit) + 0.25
 
         stream = agent.stream(message, bound) if bound else agent.stream(message)
         loop = asyncio.get_running_loop()
@@ -668,12 +875,18 @@ def chat(request: ChatRequest, http_request: Request = None):
                         if broker is not None:
                             broker.cancel_run(run_id)
                         break
+                    if time.monotonic() - last_event_at >= hard_idle_limit:
+                        hard_timeout = True
+                        if broker is not None:
+                            broker.cancel_run(run_id)
+                        break
                     continue
 
                 if event is sentinel:
                     completed = True
                     break
 
+                last_event_at = time.monotonic()
                 if event["type"] == "thinking":
                     thinking.append(event["text"])
                 elif event["type"] == "token":
@@ -685,6 +898,12 @@ def chat(request: ChatRequest, http_request: Request = None):
                     thinking.clear()
                 elif event["type"] in ("tool_start", "tool_result"):
                     tool_metadata(event["type"], event, tools)
+                elif event["type"] == "stream_end":
+                    end_reason = event.get("reason") or "error"
+                    interrupted = end_reason not in ("complete", "length")
+                elif event["type"] == "error":
+                    end_reason = end_reason or "error"
+                    interrupted = True
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
                 if http_request is not None:
@@ -697,7 +916,21 @@ def chat(request: ChatRequest, http_request: Request = None):
                         pass
 
             if completed:
-                yield json.dumps({"type": "done"}) + "\n"
+                done_event = {"type": "done"}
+                if end_reason and end_reason != "complete":
+                    done_event["reason"] = end_reason
+                yield json.dumps(done_event) + "\n"
+            elif hard_timeout:
+                timeout_message = (
+                    "Przekroczono limit czasu oczekiwania na odpowiedź modelu. "
+                    "Możesz wysłać kolejną wiadomość."
+                )
+                yield json.dumps(
+                    {"type": "error", "message": timeout_message}, ensure_ascii=False
+                ) + "\n"
+                yield json.dumps({"type": "done", "reason": "timeout"}) + "\n"
+                interrupted = True
+                end_reason = "timeout"
         finally:
             stop_emitting.set()
             if not completed:
@@ -709,14 +942,16 @@ def chat(request: ChatRequest, http_request: Request = None):
                     state.sessions.pop(chat_id, None)
             if flow is not None:
                 flow._run_id_preassigned = False
-            # Persist the partial/final answer even if the client disconnected
-            # and Starlette is closing this async generator.
+            # Persist only if a retry/new run did not already take over this chat.
+            # Bez tego stary generator po rozłączeniu mógł dopisać <stopped/>
+            # już po tym, jak retry usunął przerwaną odpowiedź.
+            current_run = runs.get(chat_id) == run_token
             try:
-                if reply or thinking or tools or not completed:
+                if current_run and (reply or thinking or tools or not completed):
                     text = "".join(reply)
                     if thinking and "<think>" not in text:
                         text = f"<think>{''.join(thinking)}</think>\n{text}"
-                    if not completed:
+                    if not completed or interrupted:
                         text = f"{text}\n<stopped/>".strip()
                     stored_tools = [
                         {**item, "status": "error" if item.get("status") == "running" else item.get("status")}
@@ -725,8 +960,14 @@ def chat(request: ChatRequest, http_request: Request = None):
                     store.append(chat_id, "assistant", text, tools=stored_tools)
             except KeyError:
                 pass
+            if current_run:
+                runs.pop(chat_id, None)
+            join_wait = 0.25 if hard_timeout else 2.0
             try:
-                await asyncio.wait_for(asyncio.to_thread(thread.join, 2.0), timeout=2.5)
+                await asyncio.wait_for(
+                    asyncio.to_thread(thread.join, join_wait),
+                    timeout=join_wait + 0.25,
+                )
             except BaseException:
                 pass
 
@@ -762,13 +1003,24 @@ def list_tools(request: Request = None):
         return error("Rejestr narzędzi jest niedostępny.", 503)
     runtime = state.runtime
     config = getattr(runtime, "config", None)
+    directories = getattr(handle, "allowed_directories", ())
+    if not directories:
+        directories = tuple(getattr(config, "allowed_directories", ()) or ())
     return {
         "tools": handle.public_tools(),
         "risk_labels": list(RISK_LABELS),
         "risk_policy_defaults": dict(DEFAULT_RISK_POLICIES),
-        "allowed_directories": [
-            str(path) for path in getattr(config, "allowed_directories", ()) or ()
-        ],
+        "allowed_directories": [str(path) for path in directories],
+        "workspace": str(
+            getattr(handle, "primary_root", None)
+            or getattr(config, "workspace", "")
+            or ""
+        ),
+        "outside_read_policy": getattr(
+            handle, "outside_read_policy", getattr(config, "outside_read_policy", "ask")
+        ),
+        "directories_locked": bool(os.environ.get("NLP_ALLOWED_DIRS")),
+        "outside_read_locked": bool(os.environ.get("NLP_OUTSIDE_READ_POLICY")),
         "approval_timeout": getattr(config, "approval_timeout", 300),
     }
 
@@ -1039,6 +1291,43 @@ def create_app(*, runtime=None, runtime_factory=None):
     application.include_router(router)
     return application
 
+class _DesktopGuiApi:
+    def __init__(self) -> None:
+        self._window: Any = None
+
+    def save_export_file(self, filename: str, content: str, fmt: str = "md") -> dict:
+        if self._window is None:
+            return {"saved": False, "error": "Okno aplikacji nie jest gotowe."}
+        import webview
+
+        dialog_type = (
+            webview.FileDialog.SAVE
+            if hasattr(webview, "FileDialog")
+            else webview.SAVE_DIALOG
+        )
+        norm_fmt = (fmt or "").strip().lower()
+        if norm_fmt == "txt":
+            file_types = ("Pliki tekstowe (*.txt)", "Wszystkie pliki (*.*)")
+        else:
+            file_types = ("Pliki Markdown (*.md)", "Wszystkie pliki (*.*)")
+        selected = self._window.create_file_dialog(
+            dialog_type,
+            save_filename=filename,
+            file_types=file_types,
+        )
+        if not selected:
+            return {"saved": False, "cancelled": True}
+        target_raw = selected[0] if isinstance(selected, (list, tuple)) else selected
+        if not target_raw:
+            return {"saved": False, "cancelled": True}
+        target = Path(str(target_raw))
+        try:
+            target.write_text(str(content), encoding="utf-8")
+        except OSError as exc:
+            return {"saved": False, "error": str(exc)}
+        return {"saved": True, "path": str(target)}
+
+
 def start_gui(
     *,
     runtime=None,
@@ -1076,8 +1365,17 @@ def start_gui(
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        webview.create_window('Jarvis', f'http://{host}:{port}', width=1000,
-                              height=720, min_size=(650, 500), text_select=True)
+        desktop_api = _DesktopGuiApi()
+        window = webview.create_window(
+            'Jarvis',
+            f'http://{host}:{port}',
+            width=1000,
+            height=720,
+            min_size=(650, 500),
+            text_select=True,
+            js_api=desktop_api,
+        )
+        desktop_api._window = window
         webview.start()
     finally:
         server.should_exit = True

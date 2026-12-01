@@ -16,6 +16,7 @@ from core.ToolPolicy import (
     most_restrictive_policy,
     normalize_policy,
     normalize_protected_paths,
+    normalize_read_path,
     normalize_risk,
     normalize_roots,
     normalize_tool_path,
@@ -150,6 +151,7 @@ class ToolHandle:
         policy_overrides: Dict[str, str] | None = None,
         risk_policies: Dict[str, str] | None = None,
         protected_paths: Iterable[str | Path] | None = None,
+        outside_read_policy: str = "deny",
     ) -> None:
         # Słownik przechowujący narzędzia (klucz: nazwa narzędzia)
         self._tools: Dict[str, Dict[str, Any]] = {}
@@ -161,12 +163,14 @@ class ToolHandle:
         self._protected_paths: tuple[Path, ...] = ()
         self._policy_overrides: Dict[str, str] = {}
         self._risk_policies: Dict[str, str] = dict(DEFAULT_RISK_POLICIES)
+        self._outside_read_policy = "deny"
         self.configure_security(
             allowed_directories=allowed_directories,
             primary_root=primary_root,
             policy_overrides=policy_overrides,
             risk_policies=risk_policies,
             protected_paths=protected_paths,
+            outside_read_policy=outside_read_policy,
         )
 
     # ------------------------------------------------------------------
@@ -180,8 +184,16 @@ class ToolHandle:
         policy_overrides: Dict[str, str] | None = None,
         risk_policies: Dict[str, str] | None = None,
         protected_paths: Iterable[str | Path] | None = None,
+        outside_read_policy: str | None = None,
     ) -> None:
         with self._lock:
+            if outside_read_policy is not None:
+                policy = normalize_policy(outside_read_policy)
+                if policy is None:
+                    raise ValueError(
+                        "Polityka odczytu poza workspace musi być allow, ask lub deny."
+                    )
+                self._outside_read_policy = policy
             if allowed_directories is not None:
                 roots = normalize_roots(allowed_directories)
                 self._allowed_roots = roots
@@ -204,6 +216,21 @@ class ToolHandle:
                     **DEFAULT_RISK_POLICIES,
                     **self._normalize_policy_map(risk_policies),
                 }
+
+    @property
+    def allowed_directories(self) -> tuple[Path, ...]:
+        with self._lock:
+            return tuple(self._allowed_roots)
+
+    @property
+    def primary_root(self) -> Path | None:
+        with self._lock:
+            return self._primary_root
+
+    @property
+    def outside_read_policy(self) -> str:
+        with self._lock:
+            return self._outside_read_policy
 
     @staticmethod
     def _normalize_policy_map(values: Dict[str, str]) -> Dict[str, str]:
@@ -270,6 +297,8 @@ class ToolHandle:
         server: str | None = None,
         remote_name: str | None = None,
         path_args: Iterable[str] | str | None = None,
+        read_path_args: Iterable[str] | str | None = None,
+        write_path_args: Iterable[str] | str | None = None,
         kind: str = "tool",
     ) -> Dict[str, Any]:
         """Tworzy nowe narzędzie i dodaje je do kolekcji."""
@@ -299,6 +328,14 @@ class ToolHandle:
                 server=server,
                 remote_name=remote_name,
                 path_args=tuple([path_args] if isinstance(path_args, str) else (path_args or ())),
+                read_path_args=tuple(
+                    [read_path_args] if isinstance(read_path_args, str)
+                    else (read_path_args or ())
+                ),
+                write_path_args=tuple(
+                    [write_path_args] if isinstance(write_path_args, str)
+                    else (write_path_args or ())
+                ),
                 kind=kind,
                 description=description,
             )
@@ -322,6 +359,8 @@ class ToolHandle:
         server: str | None = None,
         remote_name: str | None = None,
         path_args: Iterable[str] | str | None = None,
+        read_path_args: Iterable[str] | str | None = None,
+        write_path_args: Iterable[str] | str | None = None,
         kind: str = "tool",
     ) -> Dict[str, Any]:
         """Tworzy narzędzie z gotowym schematem parametrów (np. z MCP).
@@ -354,6 +393,14 @@ class ToolHandle:
                 server=server,
                 remote_name=remote_name,
                 path_args=tuple([path_args] if isinstance(path_args, str) else (path_args or ())),
+                read_path_args=tuple(
+                    [read_path_args] if isinstance(read_path_args, str)
+                    else (read_path_args or ())
+                ),
+                write_path_args=tuple(
+                    [write_path_args] if isinstance(write_path_args, str)
+                    else (write_path_args or ())
+                ),
                 kind=kind,
                 description=description,
             )
@@ -679,10 +726,43 @@ class ToolHandle:
                 },
             )
 
-        if self._allowed_roots and spec.path_args:
-            for key in spec.path_args:
-                if key not in normalized:
-                    continue
+        outside_read = False
+        for key in spec.read_path_args:
+            if key not in normalized:
+                continue
+            try:
+                resolved = normalize_read_path(
+                    normalized[key], primary_root=self._primary_root
+                )
+            except (ValueError, PermissionError, OSError, RuntimeError) as error:
+                return PreparedToolCall(
+                    name=name,
+                    arguments=normalized,
+                    spec=spec,
+                    policy="deny",
+                    denial={"code": "invalid_path", "message": str(error)},
+                )
+            if is_protected(resolved, self._protected_paths):
+                return PreparedToolCall(
+                    name=name,
+                    arguments=normalized,
+                    spec=spec,
+                    policy="deny",
+                    denial={
+                        "code": "protected_path",
+                        "message": "Ścieżka jest chroniona i nie może być odczytana.",
+                    },
+                )
+            if self._primary_root is not None:
+                outside_read = outside_read or not resolved.is_relative_to(
+                    self._primary_root
+                )
+            normalized[key] = str(resolved)
+
+        for key in spec.write_path_args:
+            if key not in normalized:
+                continue
+            if self._allowed_roots:
                 try:
                     resolved = normalize_tool_path(
                         normalized[key],
@@ -700,20 +780,53 @@ class ToolHandle:
                             "message": str(error),
                         },
                     )
-                if is_protected(resolved, self._protected_paths):
-                    return PreparedToolCall(
-                        name=name,
-                        arguments=normalized,
-                        spec=spec,
-                        policy="deny",
-                        denial={
-                            "code": "protected_path",
-                            "message": "Ścieżka jest chroniona i nie może być modyfikowana.",
-                        },
-                    )
+            else:
+                # Biblioteka bez skonfigurowanych roots zachowuje dotychczasowe
+                # działanie: nie zmienia ścieżek względnych i nie konfinuje ich.
+                raw_path = Path(str(normalized[key])).expanduser()
+                if raw_path.is_absolute():
+                    resolved = raw_path.resolve(strict=False)
+                elif self._primary_root is not None:
+                    resolved = (
+                        self._primary_root / raw_path
+                    ).resolve(strict=False)
+                else:
+                    resolved = None
+            if resolved is not None and is_protected(
+                resolved, self._protected_paths
+            ):
+                return PreparedToolCall(
+                    name=name,
+                    arguments=normalized,
+                    spec=spec,
+                    policy="deny",
+                    denial={
+                        "code": "protected_path",
+                        "message": "Ścieżka jest chroniona i nie może być modyfikowana.",
+                    },
+                )
+            if resolved is not None:
                 normalized[key] = str(resolved)
 
         policy = self.get_policy(name, spec)
+        if outside_read and self._outside_read_policy != "allow":
+            policy = most_restrictive_policy(
+                (policy, self._outside_read_policy)
+            ) or policy
+            if policy == "deny":
+                return PreparedToolCall(
+                    name=name,
+                    arguments=normalized,
+                    spec=spec,
+                    policy="deny",
+                    denial={
+                        "code": "outside_read_denied",
+                        "message": (
+                            "Odczyt poza workspace jest zablokowany przez "
+                            "konfigurację (outside_read_policy=deny)."
+                        ),
+                    },
+                )
         if policy == "deny":
             return PreparedToolCall(
                 name=name,
