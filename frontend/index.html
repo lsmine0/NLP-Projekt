@@ -1160,6 +1160,7 @@
                     </button>
                 </div>
             </label>
+            <p class="settings-hint" id="model-config-hint" role="status" aria-live="polite"></p>
             <label class="field">
                 <span>System prompt</span>
                 <textarea id="system-prompt" rows="7"
@@ -1350,6 +1351,9 @@
         let chats = [];
         let activeChatId = null;
         let settings = {};
+        let modelConfiguration = { endpoint_editable: true, model_editable: true };
+        let availableModels = [];
+        let lastCurrentModel = "";
         let allowedDirectories = [];
         let streaming = false;
         let controller = null;
@@ -2670,6 +2674,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         }
 
         async function stopVoice() {
+            if (settings?.audio_enabled === false) return;
             try { await api("/api/tts/stop", { method: "POST" }); } catch (error) {}
         }
 
@@ -3216,6 +3221,31 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             showHistory.checked = settings.show_history !== false;
             historySection.hidden = !showHistory.checked;
             applyTheme(settings.theme || "dark", false);
+            modelConfiguration = settings.model_configuration || modelConfiguration;
+            updateModelControls();
+        }
+
+        function updateModelControls() {
+            const endpoint = $("ollama-endpoint");
+            const settingsModel = $("ollama-model");
+            const quickModel = $("quick-model");
+            const endpointEditable = modelConfiguration.endpoint_editable !== false;
+            const modelEditable = modelConfiguration.model_editable !== false;
+            endpoint.disabled = !endpointEditable;
+            settingsModel.disabled = !modelEditable || availableModels.length === 0;
+            quickModel.disabled = !modelEditable || availableModels.length === 0;
+
+            const reasons = [
+                !endpointEditable ? modelConfiguration.endpoint_reason : "",
+                !modelEditable ? modelConfiguration.model_reason : "",
+                modelEditable && availableModels.length === 0
+                    ? "Niedostępna lista modeli — sprawdź połączenie z serwerem."
+                    : "",
+            ].filter(Boolean);
+            $("model-config-hint").textContent = reasons.join(" ");
+            endpoint.title = !endpointEditable ? modelConfiguration.endpoint_reason : "";
+            settingsModel.title = !modelEditable ? modelConfiguration.model_reason : "";
+            quickModel.title = !modelEditable ? modelConfiguration.model_reason : "";
         }
 
         async function loadModels() {
@@ -3234,18 +3264,38 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 });
             };
             try {
-                const { models, current } = await api("/api/models");
-                const items = models.length
-                    ? models.map((m) => ({ value: m, label: m }))
-                    : [{ value: "", label: "Brak modeli" }];
+                const result = await api("/api/models");
+                const models = Array.isArray(result.models) ? result.models : [];
+                const current = typeof result.current === "string" ? result.current : "";
+                modelConfiguration = result.model_configuration || modelConfiguration;
+                availableModels = models;
+                if (current) lastCurrentModel = current;
+                const items = models.map((model) => ({ value: model, label: model }));
+                if (current && !models.includes(current)) {
+                    items.unshift({
+                        value: current,
+                        label: `${current} (zapisany model — niedostępny na liście)`,
+                    });
+                }
+                if (!items.length) items.push({ value: "", label: "Brak modeli" });
                 setOptions(items, current);
-                status.textContent = models.length ? "" : "Serwer nie zwrócił żadnych modeli.";
-                setConnection(models.length > 0);
+                status.textContent = !models.length
+                    ? "Serwer nie zwrócił żadnych modeli."
+                    : current && !models.includes(current)
+                        ? `Zapisany model „${current}” nie jest dostępny na liście serwera.`
+                        : "";
+                setConnection(Boolean(current && models.includes(current)));
+                updateModelControls();
             } catch (error) {
-                const fallback = settings.ollama_model || "";
-                setOptions([{ value: fallback, label: fallback || "Brak połączenia z modelem" }], fallback);
+                availableModels = [];
+                const fallback = lastCurrentModel || settings.ollama_model || "";
+                setOptions([{
+                    value: fallback,
+                    label: fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem",
+                }], fallback);
                 status.textContent = error.message;
                 setConnection(false);
+                updateModelControls();
             }
         }
 
@@ -3257,58 +3307,76 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         $("quick-model").addEventListener("change", async (event) => {
             const selectedModel = event.target.value;
-            if (!selectedModel) return;
-            $("ollama-model").value = selectedModel;
+            if (!selectedModel || !availableModels.includes(selectedModel)) {
+                await loadModels();
+                return;
+            }
             try {
                 settings = await api("/api/settings", {
                     method: "PUT",
                     body: JSON.stringify({ ollama_model: selectedModel }),
                 });
-                setConnection(true);
+                await loadModels();
             } catch (error) {
-                setConnection(false);
+                await loadModels();
+                $("settings-status").textContent = error.message;
             }
         });
 
-        $("refresh-models").addEventListener("click", () => {
-            saveSettings(false).then(loadModels);
-        });
+        $("refresh-models").addEventListener("click", loadModels);
 
         async function saveSettings(reload = true) {
             const status = $("settings-status");
-            const payload = {
-                ollama_endpoint: $("ollama-endpoint").value.trim(),
-                ollama_model: $("ollama-model").value,
-                system_prompt: $("system-prompt").value,
-                max_chats: Math.max(0, parseInt($("max-chats").value, 10) || 0),
-                max_age_days: Math.max(0, parseInt($("max-age-days").value, 10) || 0),
-                max_response_tokens: Math.max(0, parseInt($("max-response-tokens").value, 10) || 0),
-                response_timeout: parseFloat($("response-timeout").value) || 300,
-                stream_idle_timeout: parseFloat($("stream-idle-timeout").value) || 30,
-                tool_timeout: parseFloat($("tool-timeout").value) || 10,
+
+const changes = {
+    ollama_endpoint: $("ollama-endpoint").value.trim(),
+    ollama_model: $("ollama-model").value,
+    system_prompt: $("system-prompt").value,
+    max_chats: Math.max(0, parseInt($("max-chats").value, 10) || 0),
+    max_age_days: Math.max(0, parseInt($("max-age-days").value, 10) || 0),
+    max_response_tokens: Math.max(0, parseInt($("max-response-tokens").value, 10) || 0),
+    response_timeout: parseFloat($("response-timeout").value) || 300,
+    stream_idle_timeout: parseFloat($("stream-idle-timeout").value) || 30,
+    tool_timeout: parseFloat($("tool-timeout").value) || 10,
+
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
                 theme: themeSelect.value,
                 show_history: showHistory.checked,
             };
-            if (!toolsData?.directories_locked) {
-                payload.allowed_directories = allowedDirectories;
-            }
-            if (!toolsData?.outside_read_locked) {
-                payload.outside_read_policy = $("outside-read-policy").value;
-            }
+if (!toolsData?.directories_locked) {
+    changes.allowed_directories = allowedDirectories;
+}
+
+if (!toolsData?.outside_read_locked) {
+    changes.outside_read_policy = $("outside-read-policy").value;
+}
             try {
+                if (
+                    modelConfiguration.endpoint_editable !== false
+                    && $("ollama-endpoint").value.trim() !== (settings.ollama_endpoint || "")
+                ) {
+                    changes.ollama_endpoint = $("ollama-endpoint").value.trim();
+                }
+                if (
+                    modelConfiguration.model_editable !== false
+                    && availableModels.includes($("ollama-model").value)
+                    && $("ollama-model").value !== lastCurrentModel
+                ) {
+                    changes.ollama_model = $("ollama-model").value;
+                }
                 settings = await api("/api/settings", {
                     method: "PUT",
-                    body: JSON.stringify(payload),
+body: JSON.stringify(changes),
                 });
                 fillSettingsForm();
                 if (reload) {
                     status.textContent = "Zapisano ustawienia.";
                     await refreshChats();
-                    loadModels();
+                    await loadModels();
                 }
             } catch (error) {
+                if (changes.ollama_model) await loadModels();
                 status.textContent = error.message;
             }
         }

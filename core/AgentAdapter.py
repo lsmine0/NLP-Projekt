@@ -35,11 +35,57 @@ _DIAGRAM_CREATION_RE = re.compile(
 )
 
 
+_MERMAID_SOURCE_STARTS = (
+    "flowchart ", "graph ", "sequenceDiagram", "stateDiagram",
+    "classDiagram", "erDiagram", "journey", "gantt", "pie ",
+)
+
+
+def _extract_mermaid_source(response: str) -> str:
+    if not isinstance(response, str):
+        return ""
+    text = _THINK_RE.sub("", response).strip()
+    for match in re.finditer(
+        r"```(?:[^\r\n]*)?\r?\n(.*?)```",
+        text,
+        flags=re.DOTALL,
+    ):
+        source = match.group(1).strip()
+        first_line = source.splitlines()[0].strip() if source else ""
+        if any(first_line.startswith(start) for start in _MERMAID_SOURCE_STARTS):
+            return source[:6000]
+    first_line = text.splitlines()[0].strip() if text else ""
+    if any(first_line.startswith(start) for start in _MERMAID_SOURCE_STARTS):
+        return text[:6000]
+    return ""
+
+
 def _is_diagram_creation_request(user_text: str) -> bool:
     return bool(
         _MERMAID_REQUEST_RE.search(user_text)
         and _DIAGRAM_CREATION_RE.search(user_text)
     )
+
+
+def _format_provider_error(error: Exception) -> str:
+    if isinstance(error, TimeoutError):
+        return "Przekroczono timeout połączenia z providerem modelu."
+    status = getattr(error, "status_code", None)
+    response = getattr(error, "response", None)
+    if status is None and response is not None:
+        status = getattr(response, "status_code", None)
+    if status in (408, 504):
+        return "Provider modelu przekroczył limit czasu odpowiedzi."
+    if status in (502, 503):
+        return "Provider modelu jest chwilowo niedostępny."
+    if status in (400, 422):
+        return "Provider odrzucił żądanie lub format odpowiedzi modelu."
+    if isinstance(error, ConnectionError):
+        return "Nie można połączyć z providerem modelu."
+    name = type(error).__name__.lower()
+    if "timeout" in name or "timedout" in name:
+        return "Przekroczono timeout połączenia z providerem modelu."
+    return "Błąd modelu."
 
 
 # Interfejs bazowy agenta dla czatu
@@ -258,7 +304,7 @@ class OllamaAgent(AgentBase):
             self._get_handler()
         except Exception as error:
             Logger.printError("Provider modelu zgłosił błąd.")
-            yield {"type": "error", "message": "Nie można połączyć z modelem."}
+            yield {"type": "error", "message": _format_provider_error(error)}
             return
 
         # Capability-gate: model bez 'vision' nie może dostać obrazu jako plain text.
@@ -327,7 +373,7 @@ class OllamaAgent(AgentBase):
         except Exception as error:
             self.flow.context[:] = snapshot
             Logger.printError("Provider modelu zgłosił błąd.")
-            yield {"type": "error", "message": "Błąd modelu."}
+            yield {"type": "error", "message": _format_provider_error(error)}
         finally:
             self.history = self.flow.context
 
@@ -362,6 +408,13 @@ class OllamaAgent(AgentBase):
             try:
                 return serialize_diagram(parse_diagram_spec(content))
             except DiagramSpecError as error:
+                direct_source = _extract_mermaid_source(content)
+                if direct_source:
+                    Logger.printWarning(
+                        "Model zwrócił bezpośrednie źródło Mermaid zamiast JSON; "
+                        "używam źródła po kontrolowanej walidacji."
+                    )
+                    return direct_source
                 if attempt:
                     raise
                 previous_response = content

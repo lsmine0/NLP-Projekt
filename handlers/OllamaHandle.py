@@ -21,7 +21,7 @@ class OllamaHandler:
         auto_budget: bool = True,
         *,
         tool_handle: ToolHandle | None = None,
-        request_timeout: float = 60.0,
+        request_timeout: float = 300.0,
     ):
         if "://" not in base_url:
             base_url = f"http://{base_url}"

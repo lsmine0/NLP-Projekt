@@ -135,3 +135,16 @@ def test_parse_diagram_spec_accepts_json_fence_and_rejects_prose() -> None:
 
     with pytest.raises(DiagramSpecError, match="JSON-em"):
         parse_diagram_spec("The file is missing.")
+
+
+def test_parse_diagram_spec_extracts_json_from_think_or_prose() -> None:
+    prose = (
+        '<think>{"type":"wrong"}</think>\n'
+        'Oto diagram:\n```json\n'
+        '{"type":"sequence","participants":[],"messages":[],"branches":[]}\n'
+        '```'
+    )
+    assert parse_diagram_spec(prose)["type"] == "sequence"
+
+    trailing = '{"type":"flowchart","direction":"LR"}\nDodatkowy tekst'
+    assert parse_diagram_spec(trailing)["direction"] == "LR"

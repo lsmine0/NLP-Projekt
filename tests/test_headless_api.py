@@ -16,23 +16,27 @@ from handlers.ToolHandle import ToolHandle
 
 
 class FakeProvider:
-    def __init__(self, config, tools):
+    def __init__(self, config, tools, models=('test-model',)):
         self.config = config
         self.ToolsHandle = tools
         self.base_url = config.endpoint
-        self.model = None
+        self.model = config.model or None
         self.closed = 0
         self.available = True
         self.calls = 0
         self.chats = []
+        self.model_calls = []
+        self.models = models
 
     def GetModels(self):
         self.calls += 1
         if not self.available:
             raise RuntimeError('private-secret http://private-host')
-        return [NS(id='test-model')]
+        return [NS(id=name) for name in self.models]
 
     def SetModel(self, name):
+        if name not in self.models:
+            return False
         self.model = name
         return True
 
@@ -44,6 +48,7 @@ class FakeProvider:
 
     def ChatStream(self, messages, **kwargs):
         self.chats.append(messages)
+        self.model_calls.append(self.model)
         yield NS(choices=[NS(delta=NS(content='Odpowiedź testowa', tool_calls=None,
                                     reasoning_content=None))])
 
@@ -51,12 +56,13 @@ class FakeProvider:
         self.closed += 1
 
 
-def setup_app(tmp_path, **config_changes):
+def setup_app(tmp_path, models=('test-model',), **config_changes):
+    model = config_changes.pop('model', 'test-model')
     config = RuntimeConfig(data_dir=tmp_path / 'data', workspace=tmp_path,
-                           model='test-model', api_key='private-secret', **config_changes)
+                           model=model, api_key='private-secret', **config_changes)
     made = []
     def make(config, tools):
-        provider = FakeProvider(config, tools)
+        provider = FakeProvider(config, tools, models)
         made.append(provider)
         return provider
     def factory():
@@ -124,8 +130,19 @@ def test_two_apps_do_not_share_sessions_or_storage(tmp_path):
 def test_settings_cannot_store_key_or_change_pinned_endpoint(tmp_path):
     app, _ = setup_app(tmp_path)
     with TestClient(app) as client:
+        settings = client.get('/api/settings').json()
+        model_config = settings['model_configuration']
+        assert model_config['endpoint_editable'] is False
+        assert model_config['model_editable'] is False
+        assert model_config['endpoint_reason']
+        assert model_config['model_reason']
+        model_list = client.get('/api/models').json()
+        assert model_list['model_configuration'] == model_config
         assert client.put('/api/settings', json={'api_key': 'do-not-save'}).status_code == 400
         assert client.put('/api/settings', json={'ollama_endpoint': 'http://user:secret@host'}).status_code == 400
+        rejected = client.put('/api/settings', json={'ollama_model': 'model-b'})
+        assert rejected.status_code == 400
+        assert rejected.json()['error']
         assert client.put('/api/settings', json={'theme': 'light'}).status_code == 200
         text = (tmp_path / 'data/settings.json').read_text()
         assert 'do-not-save' not in text
@@ -133,6 +150,95 @@ def test_settings_cannot_store_key_or_change_pinned_endpoint(tmp_path):
         assert 'private-secret' not in client.get('/api/settings').text
         assert client.get('/api/settings').json()['audio_enabled'] is False
         assert client.post('/api/stt/start').status_code == 503
+        assert client.post('/api/stt/stop').status_code == 503
+        assert client.post('/api/tts/speak', json={'text': 'test'}).status_code == 503
+        stopped = client.post('/api/tts/stop')
+        assert stopped.status_code == 200
+        assert stopped.json()['ok'] is True
+
+
+def test_editable_model_change_is_used_by_new_chat_and_survives_reload(tmp_path):
+    app, providers = setup_app(tmp_path, models=('model-a', 'model-b'), model='')
+    with TestClient(app) as client:
+        app.state.api.runtime.config_locked = False
+        models = client.get('/api/models').json()
+        assert models['current'] == 'model-a'
+        assert models['model_configuration']['model_editable'] is True
+
+        updated = client.put('/api/settings', json={'ollama_model': 'model-b'})
+        assert updated.status_code == 200
+        assert updated.json()['ollama_model'] == 'model-b'
+
+        response = client.post('/api/chat', json={'message': 'Użyj modelu B'})
+        assert response.status_code == 200
+        assert providers[-1].model_calls == ['model-b']
+        assert client.get('/api/models').json()['current'] == 'model-b'
+        assert client.get('/api/settings').json()['ollama_model'] == 'model-b'
+
+
+def test_saved_model_missing_from_empty_model_list_is_preserved(tmp_path):
+    app, _ = setup_app(tmp_path, models=(), model='saved-model')
+    with TestClient(app) as client:
+        models = client.get('/api/models').json()
+        assert models['models'] == []
+        assert models['current'] == 'saved-model'
+
+
+def test_saved_model_missing_from_nonempty_model_list_is_preserved(tmp_path):
+    app, _ = setup_app(tmp_path, models=('model-a',), model='saved-model')
+    with TestClient(app) as client:
+        models = client.get('/api/models').json()
+        assert models['models'] == ['model-a']
+        assert models['current'] == 'saved-model'
+
+
+def test_unavailable_model_cannot_be_saved(tmp_path):
+    app, _ = setup_app(tmp_path, models=('model-a',), model='')
+    with TestClient(app) as client:
+        app.state.api.runtime.config_locked = False
+        response = client.put('/api/settings', json={'ollama_model': 'not-installed'})
+        assert response.status_code == 400
+        assert response.json()['error']
+        assert client.get('/api/settings').json()['ollama_model'] == ''
+
+
+def test_model_update_is_rejected_if_provider_connection_is_lost(tmp_path):
+    app, providers = setup_app(tmp_path, models=('model-a', 'model-b'), model='')
+    with TestClient(app) as client:
+        app.state.api.runtime.config_locked = False
+        providers[0].available = False
+        response = client.put('/api/settings', json={'ollama_model': 'model-b'})
+        assert response.status_code == 502
+        assert response.json()['error']
+        assert client.get('/api/settings').json()['ollama_model'] == ''
+
+
+def test_process_model_lock_does_not_lock_editable_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv('NLP_MODEL', 'model-a')
+    app, _ = setup_app(tmp_path, models=('model-a', 'model-b'), model='model-a')
+    with TestClient(app) as client:
+        app.state.api.runtime.config_locked = False
+        configuration = client.get('/api/settings').json()['model_configuration']
+        assert configuration['endpoint_editable'] is True
+        assert configuration['model_editable'] is False
+        assert client.put('/api/settings', json={'ollama_model': 'model-b'}).status_code == 400
+
+
+def test_process_endpoint_lock_does_not_lock_editable_model(tmp_path, monkeypatch):
+    endpoint = 'http://locked.example/v1'
+    monkeypatch.setenv('NLP_ENDPOINT', endpoint)
+    app, _ = setup_app(
+        tmp_path, models=('model-a', 'model-b'), model='', endpoint=endpoint
+    )
+    with TestClient(app) as client:
+        app.state.api.runtime.config_locked = False
+        configuration = client.get('/api/settings').json()['model_configuration']
+        assert configuration['endpoint_editable'] is False
+        assert configuration['model_editable'] is True
+        assert client.put(
+            '/api/settings', json={'ollama_endpoint': 'http://other.example/v1'}
+        ).status_code == 400
+        assert client.put('/api/settings', json={'ollama_model': 'model-b'}).status_code == 200
 
 
 def test_environment_configuration_and_secret_repr(tmp_path):
@@ -214,6 +320,10 @@ def test_workspace_is_bound_without_changing_process_cwd(tmp_path):
     outside = json.loads(tools.execute_tool('read_file', {'path': '../outside.txt'}))
     assert outside['success'] is False
     assert Path.cwd() == cwd
+
+
+def test_default_request_timeout_allows_slow_local_models():
+    assert RuntimeConfig(workspace=Path.cwd()).request_timeout == 300.0
 
 
 def test_ollama_adapter_applies_timeout_and_closes_client(tmp_path):
