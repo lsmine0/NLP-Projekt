@@ -804,10 +804,11 @@
         #settings p { color: var(--text-muted); margin-top: 0; }
         #settings .field { display: block; margin: 10px 0; }
         #settings .field span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
-        #settings input[type="text"], #settings input[type="number"], #settings select {
+        #settings input[type="text"], #settings input[type="password"], #settings input[type="number"], #settings select {
             width: 100%;
             padding: 8px 10px;
             background: var(--bg-main);
+            color: var(--text-primary);
             border: 1px solid var(--border-color);
             border-radius: 7px;
         }
@@ -834,6 +835,7 @@
             font-weight: 500;
         }
         .secondary { color: var(--accent-text); background: var(--accent-soft); }
+        .secondary[hidden], .primary[hidden] { display: none !important; }
         .primary { color: #fff; background: var(--accent); margin-top: 14px; }
         .primary:hover { background: var(--accent-hover); }
 
@@ -881,6 +883,47 @@
         .btn-cancel:hover { background: var(--bg-hover); }
         .btn-danger { background: var(--danger); color: #fff; border-color: transparent; }
         .btn-danger:hover { opacity: 0.9; }
+
+        .setup-banner {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 8px 16px; background: var(--accent-soft); border-bottom: 1px solid var(--border-color);
+            font-size: 12.5px; color: var(--text-primary);
+        }
+        .setup-banner[hidden] { display: none; }
+        .setup-panel {
+            margin: 14px 0 18px; padding: 14px; background: var(--bg-main);
+            border: 1px solid var(--border-color); border-radius: 10px;
+        }
+        .setup-header, .engine-tabs, .pack-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .setup-header { justify-content: space-between; margin-bottom: 10px; }
+        .setup-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+            gap: 8px; margin-bottom: 10px;
+        }
+        .setup-stat, .model-card {
+            padding: 8px 10px; background: var(--bg-surface);
+            border: 1px solid var(--border-color); border-radius: 8px; font-size: 12px;
+        }
+        .setup-stat span, .model-desc { display: block; color: var(--text-muted); font-size: 11px; }
+        .tab-btn {
+            padding: 6px 10px; background: var(--bg-surface); color: var(--text-secondary);
+            border: 1px solid var(--border-color); border-radius: 8px; font-size: 12px; cursor: pointer;
+        }
+        .tab-btn.active, .model-card.selected {
+            background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent);
+        }
+        .model-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 10px; }
+        .model-card { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; }
+        .model-card.disabled { opacity: 0.6; }
+        .setup-badges { display: flex; gap: 4px; flex-wrap: wrap; flex-shrink: 0; }
+        .setup-badge {
+            padding: 2px 7px; border-radius: 999px; font-size: 10.5px;
+            border: 1px solid var(--border-color); color: var(--text-secondary);
+        }
+        .setup-badge.ok { border-color: var(--success); color: var(--success); }
+        .setup-badge.warn { border-color: var(--danger); color: var(--danger); }
+        .setup-progress-bar { height: 8px; background: var(--bg-subtle); border-radius: 999px; overflow: hidden; margin: 4px 0 10px; }
+        .setup-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s ease; }
 
         .tool-activity {
             display: flex;
@@ -1127,6 +1170,17 @@
             </div>
         </header>
 
+        <div class="setup-banner" id="setup-banner" hidden>
+            <span id="setup-banner-text">Brak aktywnego modelu.</span>
+            <div class="inline" style="display:flex;gap:6px;">
+                <button class="primary" id="setup-banner-start-ollama" type="button" style="margin-top:0;" hidden>
+                    <i class="ph ph-play"></i> Uruchom Ollamę
+                </button>
+                <button class="secondary" id="setup-banner-go" type="button">Skonfiguruj model <i class="ph ph-arrow-right"></i></button>
+                <button class="btn-cancel" id="setup-banner-hide" type="button">Pomiń</button>
+            </div>
+        </div>
+
         <section id="messages" aria-live="polite"></section>
 
         <section id="settings">
@@ -1148,11 +1202,22 @@
 
             <h3>Model</h3>
             <label class="field">
-                <span>Adres serwera (OLLAMA_ENDPOINT)</span>
+                <span>Adres serwera</span>
                 <input id="ollama-endpoint" type="text" placeholder="http://127.0.0.1:11434/v1">
             </label>
             <label class="field">
-                <span>Model (OLLAMA_MODEL)</span>
+                <span>Klucz API (opcjonalny, dla zewnętrznych serwerów - tylko w pamięci sesji)</span>
+                <div class="inline">
+                    <input id="api-key-input" type="password" autocomplete="off" placeholder="sk-... (niezapisywany w settings.json)">
+                    <button class="secondary" id="apply-api-key" type="button">
+                        <i class="ph ph-key"></i> Zastosuj
+                    </button>
+                    <button class="secondary" id="clear-api-key" type="button">Wyczyść</button>
+                </div>
+                <small id="api-key-status">Brak własnego klucza API w sesji (lokalne serwery go nie wymagają).</small>
+            </label>
+            <label class="field">
+                <span>Model</span>
                 <div class="inline">
                     <select id="ollama-model"></select>
                     <button class="secondary" id="refresh-models" type="button">
@@ -1161,6 +1226,46 @@
                 </div>
             </label>
             <p class="settings-hint" id="model-config-hint" role="status" aria-live="polite"></p>
+            <div class="setup-panel" id="setup-panel">
+                <div class="setup-header">
+                    <strong>Inspekcja sprzętu i pakiety startowe</strong>
+                    <button class="secondary" id="refresh-setup" type="button">
+                        <i class="ph ph-cpu"></i> Skanuj sprzęt
+                    </button>
+                </div>
+                <div class="setup-grid" id="setup-hw-grid"></div>
+                <p class="settings-hint" id="setup-reason"></p>
+
+                <span style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Silnik modeli</span>
+                <div class="engine-tabs" id="setup-engine-tabs">
+                    <button class="tab-btn" type="button" data-engine="local">llama-server</button>
+                    <button class="tab-btn" type="button" data-engine="ollama">Ollama</button>
+                </div>
+                <div class="inline" id="setup-ollama-actions" style="margin-bottom:10px;display:none;">
+                    <button class="secondary" id="setup-ollama-start" type="button">Uruchom Ollamę</button>
+                    <button class="secondary" id="setup-ollama-install" type="button">Zainstaluj Ollamę</button>
+                </div>
+
+                <span id="setup-adapted-label" style="display:block;font-size:12px;color:var(--text-secondary);">Pakiety modeli</span>
+                <div class="pack-tabs" id="setup-pack-tabs"></div>
+                <div class="model-list" id="setup-model-list"></div>
+
+                <div class="setup-progress-wrap" id="setup-progress-wrap" hidden>
+                    <div class="inline" style="justify-content:space-between;align-items:center;">
+                        <span class="settings-hint" id="setup-progress-text" style="margin:0;"></span>
+                        <button class="secondary" id="setup-cancel-install" type="button">Anuluj</button>
+                    </div>
+                    <div class="setup-progress-bar">
+                        <div class="setup-progress-fill" id="setup-progress-fill"></div>
+                    </div>
+                </div>
+                <div class="inline" style="align-items:center;justify-content:space-between;flex-wrap:wrap;">
+                    <button class="primary" id="setup-install-btn" type="button" style="margin-top:0;">
+                        <i class="ph ph-download-simple"></i> Zainstaluj i aktywuj model
+                    </button>
+                    <span class="settings-hint" id="setup-status-msg" style="margin:0;" role="status"></span>
+                </div>
+            </div>
             <label class="field">
                 <span>System prompt</span>
                 <textarea id="system-prompt" rows="7"
@@ -2107,6 +2212,13 @@
             });
 
             element.innerHTML = renderMarkdown(markdown);
+            element.querySelectorAll("a[href]").forEach((link) => {
+                const href = (link.getAttribute("href") || "").trim();
+                if (/^(https?:|mailto:)/i.test(href)) {
+                    link.setAttribute("target", "_blank");
+                    link.setAttribute("rel", "noopener noreferrer");
+                }
+            });
             element.querySelectorAll(".mermaid-block").forEach((block) => {
                 const source = block.querySelector(".mermaid-source code").textContent;
                 const key = `${document.documentElement.getAttribute("data-theme")}\0${source}`;
@@ -2830,7 +2942,9 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 });
                 if (!response.ok) {
                     const data = await response.json().catch(() => ({}));
-                    throw new Error(data.error || `Błąd serwera (${response.status})`);
+                    const err = new Error(data.error || `Błąd serwera (${response.status})`);
+                    err.status = response.status;
+                    throw err;
                 }
 
                 const reader = response.body.getReader();
@@ -2866,6 +2980,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     } else if (event.type === "error") {
                         streamEndReason = streamEndReason || "error";
                         showError(event.message);
+                        checkConnectionHealth({ force: true });
                     }
                 };
 
@@ -2886,7 +3001,18 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 }
                 await repairInvalidMermaidBlocks(bubble, activeChatId);
             } catch (error) {
-                if (error.name !== "AbortError") showError(error.message);
+                if (error.name !== "AbortError") {
+                    showError(error.message);
+                    if (
+                        error.status === 502
+                        && String(error.message || "").includes("Provider modelu jest niedostępny")
+                    ) {
+                        markDisconnected(error.message);
+                        loadSetupStatus();
+                    } else {
+                        loadModels();
+                    }
+                }
             } finally {
                 const aborted = controller.signal.aborted;
                 const chatStillOpen = activeChatId !== null && bubble.isConnected;
@@ -3014,6 +3140,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 setTitle("Ustawienia");
                 loadModels();
                 loadTools();
+                loadSetupStatus();
             }
         }
 
@@ -3246,9 +3373,34 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             endpoint.title = !endpointEditable ? modelConfiguration.endpoint_reason : "";
             settingsModel.title = !modelEditable ? modelConfiguration.model_reason : "";
             quickModel.title = !modelEditable ? modelConfiguration.model_reason : "";
+            const keyLocked = !endpointEditable || !modelEditable;
+            $("api-key-input").disabled = keyLocked;
+            $("apply-api-key").disabled = keyLocked;
+            $("clear-api-key").disabled = keyLocked;
         }
 
-        async function loadModels() {
+        let lastConnected = null;
+        let connectionCheckInFlight = false;
+
+        function markDisconnected(reasonText = "") {
+            availableModels = [];
+            const fallback = lastCurrentModel || settings.ollama_model || "";
+            const label = fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem";
+            [$("ollama-model"), $("quick-model")].forEach((el) => {
+                const opt = document.createElement("option");
+                opt.value = fallback;
+                opt.textContent = label;
+                el.replaceChildren(opt);
+                el.value = fallback;
+            });
+            if (reasonText) $("settings-status").textContent = reasonText;
+            setConnection(false);
+            updateModelControls();
+            if (lastConnected !== false) setupBannerDismissed = false;
+            lastConnected = false;
+        }
+
+        async function loadModels({ refreshSetup = true } = {}) {
             const select = $("ollama-model");
             const quickSelect = $("quick-model");
             const status = $("settings-status");
@@ -3284,18 +3436,38 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     : current && !models.includes(current)
                         ? `Zapisany model „${current}” nie jest dostępny na liście serwera.`
                         : "";
-                setConnection(Boolean(current && models.includes(current)));
+                const connected = Boolean(current && models.includes(current));
+                setConnection(connected);
+                lastConnected = models.length > 0;
+                if (models.length > 0) $("setup-banner").hidden = true;
                 updateModelControls();
+                if (!models.length && refreshSetup) await loadSetupStatus();
             } catch (error) {
-                availableModels = [];
-                const fallback = lastCurrentModel || settings.ollama_model || "";
-                setOptions([{
-                    value: fallback,
-                    label: fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem",
-                }], fallback);
-                status.textContent = error.message;
-                setConnection(false);
-                updateModelControls();
+                markDisconnected(error.message);
+                if (refreshSetup) await loadSetupStatus();
+            }
+        }
+
+        async function checkConnectionHealth({ force = false } = {}) {
+            if (connectionCheckInFlight && !force) return;
+            if (!force && (document.hidden || streaming || setupStatus?.active_task?.running)) return;
+            connectionCheckInFlight = true;
+            try {
+                const res = await api("/api/setup/ping");
+                const reachable = Boolean(res.reachable);
+                if (!reachable) {
+                    if (lastConnected !== false || force) {
+                        markDisconnected();
+                        await loadSetupStatus();
+                    }
+                } else if (lastConnected === false || force) {
+                    await loadModels();
+                    await loadSetupStatus();
+                }
+            } catch {
+                // Ignore transient fetch errors during background ping.
+            } finally {
+                connectionCheckInFlight = false;
             }
         }
 
@@ -3323,7 +3495,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             }
         });
 
-        $("refresh-models").addEventListener("click", loadModels);
+        $("refresh-models").addEventListener("click", () => loadModels());
 
         async function saveSettings(reload = true) {
             const status = $("settings-status");
@@ -3352,6 +3524,10 @@ if (!toolsData?.outside_read_locked) {
     changes.outside_read_policy = $("outside-read-policy").value;
 }
             try {
+                const pendingKey = $("api-key-input").value.trim();
+                if (pendingKey && modelConfiguration.endpoint_editable !== false) {
+                    await applyApiKey(pendingKey, { reloadAfter: false });
+                }
                 if (
                     modelConfiguration.endpoint_editable !== false
                     && $("ollama-endpoint").value.trim() !== (settings.ollama_endpoint || "")
@@ -3394,6 +3570,260 @@ body: JSON.stringify(changes),
                 : "Historia czatów jest ukryta.";
         });
 
+        let setupStatus = null;
+        let selectedSetupEngine = "local";
+        let selectedPackId = "balanced";
+        let selectedSetupModelId = "qwen3.5:4b";
+        let setupPollTimer = null;
+        let setupBannerDismissed = false;
+
+        function badge(text, cls = "") {
+            const el = document.createElement("span");
+            el.className = `setup-badge${cls ? " " + cls : ""}`;
+            el.textContent = text;
+            return el;
+        }
+
+        function renderSetupUI() {
+            if (!setupStatus) return;
+            const hw = setupStatus.hardware || {};
+            const gpu = hw.gpu_name ? `${hw.gpu_name}${hw.vram_gb ? ` (${hw.vram_gb} GB)` : ""}` : "Brak dedykowanego GPU";
+            const ollamaLabels = { running: "Uruchomiona", installed_not_running: "Zatrzymana", not_installed: "Brak" };
+            const llamaTxt = setupStatus.llama?.running
+                ? `Działa (${setupStatus.llama.active_model_id || ""})`
+                : (setupStatus.llama?.binary_installed ? "Gotowa binarka" : "Auto przy starcie");
+            const stats = [
+                ["Platforma", setupStatus.platform_label || "-"],
+                ["GPU / VRAM", gpu],
+                ["RAM / Dysk", `${hw.ram_gb || "?"} GB · ${hw.free_disk_gb ?? "?"} GB wolne`],
+                ["llama-server / Ollama", `${llamaTxt} / ${ollamaLabels[setupStatus.ollama?.status] || "-"}`],
+            ];
+            $("setup-hw-grid").replaceChildren(...stats.map(([k, v]) => {
+                const box = document.createElement("div");
+                box.className = "setup-stat";
+                box.innerHTML = "<span></span><strong></strong>";
+                box.firstChild.textContent = k;
+                box.lastChild.textContent = String(v);
+                return box;
+            }));
+
+            $("setup-reason").textContent = setupStatus.reason || "";
+            $("setup-adapted-label").textContent = `Pakiety modeli (Dostosowano do ${setupStatus.platform_label || "sprzętu"})`;
+            document.querySelectorAll("[data-engine]").forEach((b) => b.classList.toggle("active", b.dataset.engine === selectedSetupEngine));
+
+            const ollamaSt = setupStatus.ollama?.status;
+            const showStart = ollamaSt === "installed_not_running";
+            const showInstall = ollamaSt === "not_installed";
+            $("setup-ollama-actions").style.display = selectedSetupEngine === "ollama" && ollamaSt !== "running" ? "flex" : "none";
+            $("setup-ollama-start").hidden = !showStart;
+            $("setup-ollama-start").style.display = showStart ? "" : "none";
+            $("setup-ollama-install").hidden = !showInstall;
+            $("setup-ollama-install").style.display = showInstall ? "" : "none";
+
+            const packs = setupStatus.packs || [];
+            if (!packs.some((p) => p.id === selectedPackId)) selectedPackId = setupStatus.recommended_pack_id || "balanced";
+            $("setup-pack-tabs").replaceChildren(...packs.map((pack) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = `tab-btn${pack.id === selectedPackId ? " active" : ""}`;
+                btn.textContent = pack.is_recommended ? `${pack.label} ★` : pack.label;
+                btn.onclick = () => { selectedPackId = pack.id; selectedSetupModelId = pack.primary_model_id; renderSetupUI(); };
+                return btn;
+            }));
+
+            const activePack = packs.find((p) => p.id === selectedPackId) || packs[0];
+            const models = activePack?.models || [];
+            if (!models.some((m) => m.id === selectedSetupModelId)) selectedSetupModelId = activePack?.primary_model_id || "";
+            $("setup-model-list").replaceChildren(...models.map((m) => {
+                const card = document.createElement("div");
+                card.className = `model-card${m.id === selectedSetupModelId ? " selected" : ""}${m.status === "too_heavy" ? " disabled" : ""}`;
+                card.onclick = () => { selectedSetupModelId = m.id; renderSetupUI(); };
+
+                const meta = document.createElement("div");
+                const title = document.createElement("strong");
+                title.textContent = `${m.name} (${m.id}) · ${m.disk_gb} GB`;
+                const desc = document.createElement("span");
+                desc.className = "model-desc";
+                desc.textContent = `${m.family} · min. ${m.min_memory_gb} GB · ${m.description}`;
+                meta.append(title, desc);
+
+                const badges = document.createElement("div");
+                badges.className = "setup-badges";
+                if (m.is_recommended) badges.append(badge("Polecany", "ok"));
+                if (selectedSetupEngine === "ollama" ? m.installed_ollama : m.installed_local) badges.append(badge("Zainstalowany", "ok"));
+                if (m.status === "too_heavy") badges.append(badge("Za ciężki", "warn"));
+                if (m.status === "insufficient_disk") badges.append(badge("Brak miejsca", "warn"));
+                card.append(meta, badges);
+                return card;
+            }));
+
+            const task = setupStatus.active_task || {};
+            const running = Boolean(task.running);
+            const pct = Math.max(0, Math.min(100, Number(task.percent || 0)));
+            $("setup-progress-wrap").hidden = !running;
+            $("setup-progress-text").textContent = task.status ? `${task.status}${pct ? ` (${pct.toFixed(1)}%)` : ""}` : "";
+            $("setup-progress-fill").style.width = `${pct}%`;
+            $("setup-install-btn").disabled = running || Boolean(setupStatus.locked);
+            $("api-key-status").textContent = setupStatus.has_api_key
+                ? "Klucz API aktywny w pamięci bieżącej sesji."
+                : "Brak własnego klucza API w sesji (lokalne serwery go nie wymagają).";
+            if (task.error && task.stage === "error") $("setup-status-msg").textContent = task.error;
+        }
+
+        async function applyApiKey(rawKey, { reloadAfter = true } = {}) {
+            const res = await api("/api/setup/api-key", {
+                method: "POST",
+                body: JSON.stringify({ api_key: rawKey }),
+            });
+            $("api-key-input").value = "";
+            if (setupStatus) setupStatus.has_api_key = Boolean(res.has_api_key);
+            if (reloadAfter) {
+                const endpointVal = $("ollama-endpoint").value.trim();
+                if (
+                    endpointVal
+                    && modelConfiguration.endpoint_editable !== false
+                    && endpointVal !== (settings.ollama_endpoint || "")
+                ) {
+                    settings = await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ ollama_endpoint: endpointVal }),
+                    });
+                    fillSettingsForm();
+                }
+                await loadSetupStatus();
+                await loadModels({ refreshSetup: false });
+            }
+            $("settings-status").textContent = res.has_api_key
+                ? "Zastosowano klucz API w pamięci sesji."
+                : "Wyczyszczono klucz API sesji.";
+        }
+
+        async function loadSetupStatus({ initial = false } = {}) {
+            try {
+                const prevRunning = Boolean(setupStatus?.active_task?.running);
+                setupStatus = await api("/api/setup/status");
+                if (initial) {
+                    selectedSetupEngine = setupStatus.recommended_engine || "local";
+                    selectedPackId = setupStatus.recommended_pack_id || "balanced";
+                    selectedSetupModelId = setupStatus.recommended_model_id || "qwen3.5:4b";
+                }
+                renderSetupUI();
+
+                if (setupStatus.active_task?.running) {
+                    if (!setupPollTimer) setupPollTimer = setInterval(() => loadSetupStatus(), 800);
+                } else {
+                    if (setupPollTimer) { clearInterval(setupPollTimer); setupPollTimer = null; }
+                    if (prevRunning && setupStatus.active_task?.stage === "done") {
+                        $("setup-status-msg").textContent = setupStatus.active_task.status || "Model gotowy.";
+                        settings = await api("/api/settings");
+                        fillSettingsForm();
+                        await loadModels({ refreshSetup: false });
+                    }
+                }
+                const hasLiveModels = availableModels.length > 0;
+                const ollamaStopped = setupStatus.ollama?.status === "installed_not_running";
+                const showBanner = Boolean(
+                    !hasLiveModels
+                    && !setupStatus.locked
+                    && !setupBannerDismissed
+                    && (setupStatus.needs_setup || lastConnected === false)
+                );
+                $("setup-banner").hidden = !showBanner;
+                if (showBanner) {
+                    $("setup-banner-start-ollama").hidden = !ollamaStopped;
+                    $("setup-banner-start-ollama").style.display = ollamaStopped ? "" : "none";
+                    $("setup-banner-text").textContent = ollamaStopped
+                        ? "Brak dostępu do serwera modeli (Ollama zatrzymana)."
+                        : `Brak aktywnego modelu (rekomendowany: ${setupStatus.recommended_model_id}).`;
+                }
+            } catch (error) {
+                $("setup-status-msg").textContent = error.message;
+            }
+        }
+
+        async function handleSetupEngineAction(engine, action, confirmed = false) {
+            const startBtn = $("setup-ollama-start");
+            const installBtn = $("setup-ollama-install");
+            const bannerStartBtn = $("setup-banner-start-ollama");
+            startBtn.disabled = true;
+            installBtn.disabled = true;
+            bannerStartBtn.disabled = true;
+            if (action === "start") $("setup-status-msg").textContent = "Uruchamianie Ollamy...";
+            if (action === "install") $("setup-status-msg").textContent = "Instalowanie Ollamy...";
+            try {
+                const res = await api("/api/setup/engine", {
+                    method: "POST",
+                    body: JSON.stringify({ engine, action, confirmed }),
+                });
+                $("setup-status-msg").textContent = res.manual_required
+                    ? (res.message || res.manual_command || "Wymagana instalacja ręczna.")
+                    : "Gotowe.";
+                await loadSetupStatus();
+                if (action === "start") {
+                    settings = await api("/api/settings");
+                    fillSettingsForm();
+                }
+                await loadModels({ refreshSetup: false });
+            } catch (error) {
+                $("setup-status-msg").textContent = error.message;
+            } finally {
+                startBtn.disabled = false;
+                installBtn.disabled = false;
+                bannerStartBtn.disabled = false;
+            }
+        }
+
+        $("apply-api-key").addEventListener("click", async () => {
+            try {
+                await applyApiKey($("api-key-input").value);
+            } catch (error) {
+                $("settings-status").textContent = error.message;
+            }
+        });
+        $("clear-api-key").addEventListener("click", async () => {
+            try {
+                await applyApiKey("");
+            } catch (error) {
+                $("settings-status").textContent = error.message;
+            }
+        });
+        $("setup-banner-start-ollama").addEventListener("click", () => handleSetupEngineAction("ollama", "start", true));
+
+        $("refresh-setup").addEventListener("click", () => loadSetupStatus());
+        document.querySelectorAll("[data-engine]").forEach((b) => b.addEventListener("click", () => {
+            selectedSetupEngine = b.dataset.engine;
+            renderSetupUI();
+        }));
+        $("setup-ollama-start").addEventListener("click", () => handleSetupEngineAction("ollama", "start", true));
+        $("setup-ollama-install").addEventListener("click", () => {
+            if (window.confirm("Zainstalować Ollamę w systemie?")) handleSetupEngineAction("ollama", "install", true);
+        });
+        $("setup-install-btn").addEventListener("click", async () => {
+            if (!selectedSetupModelId) return;
+            $("setup-status-msg").textContent = "Rozpoczynanie instalacji...";
+            try {
+                await api("/api/setup/models/install", {
+                    method: "POST",
+                    body: JSON.stringify({ engine: selectedSetupEngine, model_id: selectedSetupModelId, confirmed: true }),
+                });
+                await loadSetupStatus();
+            } catch (error) {
+                $("setup-status-msg").textContent = error.message;
+            }
+        });
+        $("setup-cancel-install").addEventListener("click", async () => {
+            await api("/api/setup/models/cancel", { method: "POST" }).catch(() => {});
+            await loadSetupStatus();
+        });
+        $("setup-banner-go").addEventListener("click", () => {
+            activateView("settings");
+            $("setup-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+        $("setup-banner-hide").addEventListener("click", () => {
+            setupBannerDismissed = true;
+            $("setup-banner").hidden = true;
+        });
+
         configureMermaid();
 
         async function init() {
@@ -3407,7 +3837,30 @@ body: JSON.stringify(changes),
             }
             await refreshChats();
             await loadModels();
+            await loadSetupStatus({ initial: true });
+            setInterval(() => checkConnectionHealth(), 5000);
+            window.addEventListener("focus", () => checkConnectionHealth());
+            document.addEventListener("visibilitychange", () => {
+                if (!document.hidden) checkConnectionHealth();
+            });
         }
+
+        const handleExternalLinkEvent = (event) => {
+            if (event.type === "auxclick" && event.button !== 1) return;
+            const link = event.target?.closest?.("a[href]");
+            if (!link) return;
+            const href = (link.getAttribute("href") || "").trim();
+            if (!/^(https?:|mailto:)/i.test(href)) return;
+            if (window.pywebview?.api?.open_external_url) {
+                event.preventDefault();
+                window.pywebview.api.open_external_url(href);
+            } else if (event.type === "click") {
+                link.setAttribute("target", "_blank");
+                link.setAttribute("rel", "noopener noreferrer");
+            }
+        };
+        document.addEventListener("click", handleExternalLinkEvent);
+        document.addEventListener("auxclick", handleExternalLinkEvent);
 
         init();
     </script>

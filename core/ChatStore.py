@@ -419,6 +419,9 @@ class SettingsStore:
             "tool_timeout": 10,
             "allowed_directories": [],
             "outside_read_policy": "ask",
+            "model_backend": "auto",
+            "local_model_id": "",
+            "local_model_path": "",
         }
 
     def get(self) -> dict:
