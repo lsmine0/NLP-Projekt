@@ -3398,6 +3398,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             updateModelControls();
             if (lastConnected !== false) setupBannerDismissed = false;
             lastConnected = false;
+            if (setupStatus) renderSetupUI();
         }
 
         async function loadModels({ refreshSetup = true } = {}) {
@@ -3441,6 +3442,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 lastConnected = models.length > 0;
                 if (models.length > 0) $("setup-banner").hidden = true;
                 updateModelControls();
+                if (setupStatus) renderSetupUI();
                 if (!models.length && refreshSetup) await loadSetupStatus();
             } catch (error) {
                 markDisconnected(error.message);
@@ -3631,6 +3633,20 @@ body: JSON.stringify(changes),
                 return btn;
             }));
 
+            const isModelActiveOnEngine = (m, engine) => {
+                if (!m || !m.id) return false;
+                if (engine === "local") {
+                    return Boolean(setupStatus.llama?.running && setupStatus.llama?.active_model_id === m.id);
+                }
+                const activeModel = lastCurrentModel || setupStatus.current_model || settings.ollama_model || "";
+                return Boolean(
+                    setupStatus.ollama?.status === "running"
+                    && !setupStatus.llama?.running
+                    && lastConnected === true
+                    && activeModel === m.id
+                );
+            };
+
             const activePack = packs.find((p) => p.id === selectedPackId) || packs[0];
             const models = activePack?.models || [];
             if (!models.some((m) => m.id === selectedSetupModelId)) selectedSetupModelId = activePack?.primary_model_id || "";
@@ -3649,6 +3665,7 @@ body: JSON.stringify(changes),
 
                 const badges = document.createElement("div");
                 badges.className = "setup-badges";
+                if (isModelActiveOnEngine(m, selectedSetupEngine)) badges.append(badge("Aktywny", "ok"));
                 if (m.is_recommended) badges.append(badge("Polecany", "ok"));
                 if (selectedSetupEngine === "ollama" ? m.installed_ollama : m.installed_local) badges.append(badge("Zainstalowany", "ok"));
                 if (m.status === "too_heavy") badges.append(badge("Za ciężki", "warn"));
@@ -3663,7 +3680,23 @@ body: JSON.stringify(changes),
             $("setup-progress-wrap").hidden = !running;
             $("setup-progress-text").textContent = task.status ? `${task.status}${pct ? ` (${pct.toFixed(1)}%)` : ""}` : "";
             $("setup-progress-fill").style.width = `${pct}%`;
-            $("setup-install-btn").disabled = running || Boolean(setupStatus.locked);
+
+            const selectedModel = models.find((m) => m.id === selectedSetupModelId) || null;
+            const selectedInstalled = Boolean(
+                selectedModel && (selectedSetupEngine === "ollama" ? selectedModel.installed_ollama : selectedModel.installed_local)
+            );
+            const selectedActive = isModelActiveOnEngine(selectedModel, selectedSetupEngine);
+            const installBtn = $("setup-install-btn");
+            if (selectedActive) {
+                installBtn.innerHTML = '<i class="ph ph-check-circle"></i> Model już aktywny';
+                installBtn.disabled = true;
+            } else if (selectedInstalled) {
+                installBtn.innerHTML = '<i class="ph ph-play"></i> Aktywuj model';
+                installBtn.disabled = running || Boolean(setupStatus.locked);
+            } else {
+                installBtn.innerHTML = '<i class="ph ph-download-simple"></i> Zainstaluj i aktywuj model';
+                installBtn.disabled = running || Boolean(setupStatus.locked);
+            }
             $("api-key-status").textContent = setupStatus.has_api_key
                 ? "Klucz API aktywny w pamięci bieżącej sesji."
                 : "Brak własnego klucza API w sesji (lokalne serwery go nie wymagają).";
