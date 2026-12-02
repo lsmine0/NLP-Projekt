@@ -686,6 +686,16 @@ def post_setup_engine(req: SetupEngineRequest, request: Request = None):
     if not cfg["model_editable"] or not cfg["endpoint_editable"]:
         return error(cfg["model_reason"] or cfg["endpoint_reason"] or "Konfiguracja modelu jest zablokowana.", 409)
     service = _setup_service(state)
+    engine_norm = (req.engine or "").strip().lower()
+    action_norm = (req.action or "select").strip().lower()
+    if engine_norm == "ollama" and action_norm == "install":
+        try:
+            task = service.start_background_ollama_install(confirmed=req.confirmed)
+            return {"ok": True, "engine": "ollama", "background": True, "task": task}
+        except ValueError as exc:
+            return error(str(exc), 400)
+        except RuntimeError as exc:
+            return error(str(exc), 409)
     try:
         endpoint = state.settings_store.get().get("ollama_endpoint", "http://127.0.0.1:11434/v1")
         result = service.handle_engine_action(
@@ -699,7 +709,7 @@ def post_setup_engine(req: SetupEngineRequest, request: Request = None):
         return error(str(exc), 400)
     except Exception as exc:
         return error(str(exc), 500)
-    if req.engine == "ollama" and req.action == "start" and result.get("ok"):
+    if engine_norm == "ollama" and action_norm == "start" and result.get("ok"):
         _refresh_runtime_provider(state, state.settings_store.get())
     return result
 

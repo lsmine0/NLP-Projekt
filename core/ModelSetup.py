@@ -275,7 +275,13 @@ class OllamaManager:
 
             raise RuntimeError("Uruchomiono proces Ollamy, ale serwer nie odpowiedział w wyznaczonym czasie.")
 
-    def install(self, *, confirmed: bool = False) -> dict[str, Any]:
+    def install(
+        self,
+        *,
+        confirmed: bool = False,
+        on_progress: ProgressCallback | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, Any]:
         if not confirmed:
             raise ValueError("Instalacja Ollamy wymaga wyraźnego potwierdzenia użytkownika.")
 
@@ -287,6 +293,12 @@ class OllamaManager:
         if os_name == "Windows":
             winget = shutil.which("winget")
             if winget:
+                _emit_progress(
+                    on_progress,
+                    stage="ollama_install",
+                    status="Instalowanie Ollamy przez winget...",
+                    engine="ollama",
+                )
                 proc = subprocess.run(
                     [
                         winget,
@@ -314,6 +326,18 @@ class OllamaManager:
                     stage="ollama_install",
                     status_label="Pobieranie instalatora Ollama...",
                     engine="ollama",
+                    on_progress=on_progress,
+                    cancel_event=cancel_event,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise SetupCancelledError("Pobieranie zostało anulowane.")
+                _emit_progress(
+                    on_progress,
+                    stage="ollama_install",
+                    status="Uruchamianie instalatora Ollama...",
+                    completed=1,
+                    total=1,
+                    engine="ollama",
                 )
                 proc = subprocess.run(
                     [str(setup_exe), "/VERYSILENT", "/NORESTART"],
@@ -335,6 +359,12 @@ class OllamaManager:
             geteuid = getattr(os, "geteuid", None)
             is_root = callable(geteuid) and geteuid() == 0
             if is_root and shutil.which("curl") and shutil.which("sh"):
+                _emit_progress(
+                    on_progress,
+                    stage="ollama_install",
+                    status="Uruchamianie skryptu instalacyjnego Ollama...",
+                    engine="ollama",
+                )
                 proc = subprocess.run(
                     ["sh", "-c", manual_cmd],
                     capture_output=True,
@@ -821,6 +851,7 @@ class ModelSetupService:
         confirmed: bool = False,
         settings_store: Any = None,
         endpoint: str = "http://127.0.0.1:11434/v1",
+        on_progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         engine_norm = (engine or "").strip().lower()
         action_norm = (action or "select").strip().lower()
@@ -840,7 +871,7 @@ class ModelSetupService:
             return {"ok": True, "engine": "ollama", "ollama": state}
 
         if action_norm == "install":
-            result = self.ollama.install(confirmed=confirmed)
+            result = self.ollama.install(confirmed=confirmed, on_progress=on_progress)
             return {"ok": bool(result.get("installed")), "engine": "ollama", **result}
 
         if action_norm == "select":
@@ -1017,6 +1048,72 @@ class ModelSetupService:
                 )
 
         threading.Thread(target=_worker, name="model-setup-install", daemon=True).start()
+        return self.task_snapshot()
+
+    def start_background_ollama_install(self, *, confirmed: bool = False) -> dict[str, Any]:
+        if not confirmed:
+            raise ValueError("Instalacja Ollamy wymaga wyraźnego potwierdzenia użytkownika.")
+        with self._lock:
+            if self._task.get("running"):
+                raise RuntimeError("Trwa już inna instalacja.")
+            cancel_event = threading.Event()
+            self._cancel_event = cancel_event
+            self._task = {
+                "running": True,
+                "stage": "ollama_install",
+                "status": "Przygotowanie instalacji Ollamy...",
+                "completed": 0,
+                "total": 0,
+                "percent": 0.0,
+                "model_id": "",
+                "engine": "ollama",
+                "error": None,
+            }
+
+        def _report(payload: dict[str, Any]) -> None:
+            self._update_task(**payload, running=True, error=None)
+
+        def _worker() -> None:
+            try:
+                res = self.ollama.install(
+                    confirmed=True,
+                    on_progress=_report,
+                    cancel_event=cancel_event,
+                )
+                if res.get("manual_required"):
+                    self._update_task(
+                        running=False,
+                        stage="manual",
+                        status=res.get("message") or res.get("manual_command") or "Wymagana instalacja ręczna.",
+                        error=None,
+                    )
+                else:
+                    self._update_task(
+                        running=False,
+                        stage="done",
+                        status="Zainstalowano Ollamę.",
+                        completed=1,
+                        total=1,
+                        percent=100.0,
+                        error=None,
+                    )
+            except SetupCancelledError as exc:
+                self._update_task(
+                    running=False,
+                    stage="cancelled",
+                    status=str(exc),
+                    error=str(exc),
+                )
+            except Exception as exc:
+                Logger.printWarning(f"Instalacja Ollamy nieudana: {exc}")
+                self._update_task(
+                    running=False,
+                    stage="error",
+                    status="Błąd instalacji Ollamy",
+                    error=str(exc),
+                )
+
+        threading.Thread(target=_worker, name="ollama-setup-install", daemon=True).start()
         return self.task_snapshot()
 
     def try_auto_start_saved_local(self, settings: dict[str, Any]) -> str | None:

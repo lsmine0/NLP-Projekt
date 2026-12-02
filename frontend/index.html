@@ -3697,10 +3697,13 @@ body: JSON.stringify(changes),
                 installBtn.innerHTML = '<i class="ph ph-download-simple"></i> Zainstaluj i aktywuj model';
                 installBtn.disabled = running || Boolean(setupStatus.locked);
             }
+            $("setup-ollama-start").disabled = running || Boolean(setupStatus.locked);
+            $("setup-ollama-install").disabled = running || Boolean(setupStatus.locked);
             $("api-key-status").textContent = setupStatus.has_api_key
                 ? "Klucz API aktywny w pamięci bieżącej sesji."
                 : "Brak własnego klucza API w sesji (lokalne serwery go nie wymagają).";
             if (task.error && task.stage === "error") $("setup-status-msg").textContent = task.error;
+            else if (task.stage === "manual" && task.status) $("setup-status-msg").textContent = task.status;
         }
 
         async function applyApiKey(rawKey, { reloadAfter = true } = {}) {
@@ -3746,11 +3749,13 @@ body: JSON.stringify(changes),
                     if (!setupPollTimer) setupPollTimer = setInterval(() => loadSetupStatus(), 800);
                 } else {
                     if (setupPollTimer) { clearInterval(setupPollTimer); setupPollTimer = null; }
-                    if (prevRunning && setupStatus.active_task?.stage === "done") {
+                    if (prevRunning && ["done", "manual", "cancelled"].includes(setupStatus.active_task?.stage)) {
                         $("setup-status-msg").textContent = setupStatus.active_task.status || "Model gotowy.";
-                        settings = await api("/api/settings");
-                        fillSettingsForm();
-                        await loadModels({ refreshSetup: false });
+                        if (setupStatus.active_task?.stage === "done") {
+                            settings = await api("/api/settings");
+                            fillSettingsForm();
+                            await loadModels({ refreshSetup: false });
+                        }
                     }
                 }
                 const hasLiveModels = availableModels.length > 0;
@@ -3788,6 +3793,11 @@ body: JSON.stringify(changes),
                     method: "POST",
                     body: JSON.stringify({ engine, action, confirmed }),
                 });
+                if (res.background) {
+                    $("setup-status-msg").textContent = res.task?.status || "Instalowanie Ollamy...";
+                    await loadSetupStatus();
+                    return;
+                }
                 $("setup-status-msg").textContent = res.manual_required
                     ? (res.message || res.manual_command || "Wymagana instalacja ręczna.")
                     : "Gotowe.";
@@ -3800,9 +3810,10 @@ body: JSON.stringify(changes),
             } catch (error) {
                 $("setup-status-msg").textContent = error.message;
             } finally {
-                startBtn.disabled = false;
-                installBtn.disabled = false;
-                bannerStartBtn.disabled = false;
+                const bgRunning = Boolean(setupStatus?.active_task?.running) || Boolean(setupStatus?.locked);
+                startBtn.disabled = bgRunning;
+                installBtn.disabled = bgRunning;
+                bannerStartBtn.disabled = bgRunning;
             }
         }
 

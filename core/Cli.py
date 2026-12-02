@@ -886,8 +886,14 @@ def _interactive_cli_setup(
             if ans in ("n", "nie"):
                 return agent
             try:
-                res = service.handle_engine_action("ollama", action, confirmed=True)
+                res = service.handle_engine_action(
+                    "ollama",
+                    action,
+                    confirmed=True,
+                    on_progress=_cli_progress_callback if action == "install" else None,
+                )
                 if action == "install":
+                    print()
                     if not res.get("ok"):
                         print(f"\033[33m{res.get('message') or 'Wymagana instalacja ręczna Ollamy.'}\033[0m\n")
                         return agent
