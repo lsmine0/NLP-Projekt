@@ -1086,3 +1086,85 @@ def test_cli_logs_toggle_show_and_audit(
     finally:
         Logger.VERBOSE = prev_verbose
         runtime.close()
+
+
+def test_ollama_background_install_reports_progress_via_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import time
+
+    monkeypatch.setattr(ModelSetup, "detect_hardware", lambda _p=None: _hw(vram_gb=8.0))
+    settings_store = SettingsStore(tmp_path / "settings.json")
+    service = ModelSetupService(data_dir=tmp_path)
+    monkeypatch.setattr(
+        service.ollama,
+        "detect",
+        lambda endpoint="http://127.0.0.1:11434/v1": {
+            "status": "not_installed",
+            "binary_path": None,
+            "endpoint": endpoint,
+            "installed_models": [],
+        },
+    )
+
+    seen_progress: list[dict] = []
+
+    def _fake_install(*, confirmed: bool = False, on_progress=None, cancel_event=None):
+        assert confirmed is True
+        if on_progress is not None:
+            payload = {
+                "stage": "ollama_install",
+                "status": "Pobieranie instalatora Ollama...",
+                "completed": 50,
+                "total": 100,
+                "percent": 50.0,
+                "engine": "ollama",
+            }
+            seen_progress.append(payload)
+            on_progress(payload)
+        return {"installed": True, "binary_path": "C:/Ollama/ollama.exe", "method": "installer"}
+
+    monkeypatch.setattr(service.ollama, "install", _fake_install)
+
+    runtime = app_main.AppRuntime(
+        settings_store=settings_store,
+        chat_store=ChatStore(tmp_path / "chats"),
+        tool_handle=ToolHandle(),
+        provider=_FakeProvider(),
+        stt=app_main.DisabledSTT(),
+        tts=app_main.DisabledTTS(),
+        agent_factory=lambda _s: _FakeAgent(),
+        attachment_store=AttachmentStore(tmp_path / "attachments"),
+        audio_enabled=False,
+        config_locked=False,
+        setup_service=service,
+    )
+    app = create_app(runtime=runtime)
+    with TestClient(app) as client:
+        bad = client.post(
+            "/api/setup/engine",
+            json={"engine": "ollama", "action": "install", "confirmed": False},
+        )
+        assert bad.status_code == 400
+
+        ok = client.post(
+            "/api/setup/engine",
+            json={"engine": "ollama", "action": "install", "confirmed": True},
+        )
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["ok"] is True
+        assert body["background"] is True
+
+        final_task = None
+        for _ in range(40):
+            st = client.get("/api/setup/status").json()
+            final_task = st["active_task"]
+            if not final_task["running"] and final_task["stage"] == "done":
+                break
+            time.sleep(0.05)
+
+        assert seen_progress
+        assert final_task is not None
+        assert final_task["stage"] == "done"
+        assert final_task["percent"] == 100.0
