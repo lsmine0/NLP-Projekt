@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections import deque
 import contextlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -16,6 +18,7 @@ from core import Logger
 from core.AgentAdapter import AgentBase
 
 if TYPE_CHECKING:
+    from core.ModelSetup import ModelSetupService
     from core.main import AppRuntime
 
 
@@ -93,14 +96,18 @@ def _render_cli_banner(
     line1_sty = "Komendy:  \033[36m/voice\033[0m (mikrofon)       \033[36m/devices\033[0m (mikrofony)"
     line2_vis = "          /think (myślenie)       /think live (na żywo)"
     line2_sty = "          \033[36m/think\033[0m (myślenie)       \033[36m/think live\033[0m (na żywo)"
-    line3_vis = "          /tts (głos ON/OFF)      /logs (logi)"
-    line3_sty = "          \033[36m/tts\033[0m (głos ON/OFF)      \033[36m/logs\033[0m (logi)"
+    line3_vis = "          /tts (głos ON/OFF)      /logs [show|audit]"
+    line3_sty = "          \033[36m/tts\033[0m (głos ON/OFF)      \033[36m/logs [show|audit]\033[0m"
     line4_vis = "          /chats (historia)       /load <id> (wznów)"
     line4_sty = "          \033[36m/chats\033[0m (historia)       \033[36m/load <id>\033[0m (wznów)"
     line5_vis = "          /export [txt|md]        /reset (nowy czat)"
     line5_sty = "          \033[36m/export [txt|md]\033[0m        \033[36m/reset\033[0m (nowy czat)"
-    line6_vis = "          exit (wyjście)"
-    line6_sty = "          \033[36mexit\033[0m (wyjście)"
+    line6_vis = "          /hardware (sprzęt)      /models (wybierz model)"
+    line6_sty = "          \033[36m/hardware\033[0m (sprzęt)      \033[36m/models\033[0m (wybierz model)"
+    line7_vis = "          /setup (kreator)        /apikey (klucz API)"
+    line7_sty = "          \033[36m/setup\033[0m (kreator)        \033[36m/apikey\033[0m (klucz API)"
+    line8_vis = "          exit (wyjście)"
+    line8_sty = "          \033[36mexit\033[0m (wyjście)"
 
     print(pad_line(line1_sty, len(line1_vis)))
     print(pad_line(line2_sty, len(line2_vis)))
@@ -108,13 +115,15 @@ def _render_cli_banner(
     print(pad_line(line4_sty, len(line4_vis)))
     print(pad_line(line5_sty, len(line5_vis)))
     print(pad_line(line6_sty, len(line6_vis)))
+    print(pad_line(line7_sty, len(line7_vis)))
+    print(pad_line(line8_sty, len(line8_vis)))
 
     print(f"\033[38;5;208m╰{bottom_bar}╯\033[0m\n")
     if provider_warning:
         print(f"\033[33m[Uwaga] {provider_warning}\033[0m")
         print(
-            "\033[2mTryb offline: działają komendy (/chats, /load, /export, /tts, /devices, "
-            "/logs, /reset, exit). Po uruchomieniu Ollamy CLI połączy się automatycznie.\033[0m\n"
+            "\033[2mTryb offline: działają komendy (/setup, /models, /hardware, /apikey, /chats, /load, /export, "
+            "/tts, /devices, /logs, /reset, exit). Po uruchomieniu serwera modeli CLI połączy się automatycznie.\033[0m\n"
         )
 
 
@@ -413,6 +422,118 @@ def _handle_cli_export(
     print(f"\033[32m[Jarvis] Wyeksportowano rozmowę do: {target}\033[0m\n")
 
 
+def _tail_lines(path: Path, limit: int) -> list[str]:
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        return [line.rstrip("\r\n") for line in deque(fh, maxlen=limit)]
+
+
+def _handle_cli_logs(runtime: AppRuntime, raw_arg: str) -> None:
+    cfg = runtime.config
+    data_dir = cfg.data_dir if cfg is not None else runtime.settings_store.path.parent
+    log_path = Logger.log_file_path() or (data_dir / "logs" / "app.log")
+    audit_obj = getattr(runtime, "audit_log", None)
+    audit_path = getattr(audit_obj, "path", None) or (data_dir / "audit" / "tool_audit.jsonl")
+
+    parts = (raw_arg or "").strip().split()
+    if not parts:
+        Logger.VERBOSE = 3 if Logger.VERBOSE < 3 else 1
+        state = "WŁĄCZONE" if Logger.VERBOSE == 3 else "WYŁĄCZONE"
+        print(f"\033[2m[Jarvis] Logi diagnostyczne na żywo: {state}.\033[0m")
+        print("\033[2mPodgląd zapisanych: /logs show [N], /logs audit [N], /logs path\033[0m\n")
+        return
+
+    action = parts[0].lower()
+    if action in ("on", "off"):
+        Logger.VERBOSE = 3 if action == "on" else 1
+        state = "WŁĄCZONE" if Logger.VERBOSE == 3 else "WYŁĄCZONE"
+        print(f"\033[2m[Jarvis] Logi diagnostyczne na żywo: {state}.\033[0m\n")
+        return
+
+    if action == "path":
+        log_note = f"{log_path.stat().st_size} B" if log_path.is_file() else "brak pliku"
+        audit_note = f"{audit_path.stat().st_size} B" if audit_path.is_file() else "brak pliku"
+        print("\n\033[1mŚcieżki logów:\033[0m")
+        print(f"  app.log:          {log_path} ({log_note})")
+        print(f"  tool_audit.jsonl: {audit_path} ({audit_note})\n")
+        return
+
+    limit_token = parts[1] if len(parts) > 1 else ""
+    if action.isdigit():
+        action, limit_token = "show", action
+
+    if action in ("show", "tail", "view"):
+        limit = 40
+        if limit_token:
+            if not limit_token.isdigit():
+                print("\033[33m[Jarvis] Użycie: /logs show [liczba_linii]\033[0m\n")
+                return
+            limit = max(1, min(500, int(limit_token)))
+        if not log_path.is_file():
+            print(f"\033[33m[Jarvis] Brak pliku logów: {log_path}\033[0m\n")
+            return
+        try:
+            lines = _tail_lines(log_path, limit)
+        except OSError as exc:
+            print(f"\033[31m[Jarvis] Nie można odczytać logów: {exc}\033[0m\n")
+            return
+        if not lines:
+            print(f"\033[2m[Jarvis] Plik logów jest pusty ({log_path}).\033[0m\n")
+            return
+        print(f"\n\033[1mLogi ({log_path}, ostatnie {len(lines)} linii):\033[0m")
+        for line in lines:
+            if " ERROR " in line or line.startswith("ERROR "):
+                print(f"\033[31m{line}\033[0m")
+            elif " WARNING " in line or line.startswith("WARNING "):
+                print(f"\033[33m{line}\033[0m")
+            else:
+                print(line)
+        print()
+        return
+
+    if action == "audit":
+        limit = 20
+        if limit_token:
+            if not limit_token.isdigit():
+                print("\033[33m[Jarvis] Użycie: /logs audit [liczba_wpisów]\033[0m\n")
+                return
+            limit = max(1, min(200, int(limit_token)))
+        if not audit_path.is_file():
+            print(f"\033[33m[Jarvis] Brak pliku audytu: {audit_path}\033[0m\n")
+            return
+        try:
+            lines = _tail_lines(audit_path, limit)
+        except OSError as exc:
+            print(f"\033[31m[Jarvis] Nie można odczytać audytu: {exc}\033[0m\n")
+            return
+        if not lines:
+            print(f"\033[2m[Jarvis] Plik audytu jest pusty ({audit_path}).\033[0m\n")
+            return
+        print(f"\n\033[1mAudyt narzędzi ({audit_path}, ostatnie {len(lines)} wpisów):\033[0m")
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+                ts = str(item.get("ts") or "")[:19].replace("T", " ")
+                kind = item.get("kind") or "?"
+                tool = item.get("tool") or ""
+                detail_parts = [
+                    str(item[k])
+                    for k in ("phase", "decision", "code", "reason")
+                    if item.get(k) is not None
+                ]
+                if "success" in item:
+                    detail_parts.append("ok" if item["success"] else "fail")
+                summary = " ".join(p for p in (ts, f"[{kind}]", tool, *detail_parts) if p)
+                print(f"  {summary}")
+            except Exception:
+                print(f"  {line}")
+        print()
+        return
+
+    print("\033[33m[Jarvis] Użycie: /logs [on|off|show [N]|audit [N]|path]\033[0m\n")
+
+
 def _cli_prompt_text(offline: bool) -> str:
     if offline:
         return "\033[33m(offline)\033[0m \033[1;38;5;208m❯\033[0m "
@@ -461,8 +582,14 @@ def _ensure_cli_provider_ready(
             return False, msg
 
         cfg = runtime.config
-        cfg_model = cfg.model if cfg is not None else ""
-        target = cfg_model or runtime.settings.get("ollama_model") or names[0]
+        model_locked = bool(runtime.config_locked or os.environ.get("NLP_MODEL"))
+        locked_model = cfg.model if (cfg is not None and model_locked) else ""
+        target = (
+            locked_model
+            or runtime.settings.get("ollama_model")
+            or (cfg.model if cfg is not None else "")
+            or names[0]
+        )
         try:
             selected = runtime.provider.SetModel(target)
         except Exception:
@@ -521,6 +648,319 @@ def _start_cli_provider_watcher(
     return thread
 
 
+def _get_setup_service(runtime: AppRuntime) -> ModelSetupService:
+    service = runtime.setup_service
+    if service is None:
+        from core.ModelSetup import ModelSetupService
+
+        cfg = runtime.config
+        data_dir = cfg.data_dir if cfg is not None else runtime.settings_store.path.parent
+        service = ModelSetupService(data_dir=data_dir)
+        runtime.setup_service = service
+    return service
+
+
+def _render_cli_hardware(status: dict[str, Any]) -> None:
+    hw = status.get("hardware") or {}
+    ollama_st = (status.get("ollama") or {}).get("status") or "-"
+    llama = status.get("llama") or {}
+    vram = hw.get("vram_gb")
+    gpu = hw.get("gpu_name") or "brak GPU"
+    gpu_str = f"{gpu} ({vram:.1f} GB VRAM)" if isinstance(vram, (int, float)) else gpu
+    llama_str = (
+        f"działa ({llama.get('active_model_id')})"
+        if llama.get("running")
+        else ("binarka gotowa" if llama.get("binary_installed") else "do pobrania")
+    )
+    print("\n\033[1m=== Inspekcja systemu ===\033[0m")
+    print(f"  Platforma: {status.get('platform_label')} | CPU: {hw.get('cpu_name')}")
+    print(f"  GPU:       {gpu_str} | RAM: {hw.get('ram_gb')} GB | Dysk: {hw.get('free_disk_gb')} GB wolne")
+    print(f"  Silniki:   llama-server: {llama_str} | Ollama: {ollama_st}")
+    if status.get("reason"):
+        print(f"  \033[36mRekomendacja:\033[0m {status['reason']}")
+    print()
+
+
+def _cli_progress_callback(progress: dict[str, Any]) -> None:
+    pct = float(progress.get("percent") or 0.0)
+    total = int(progress.get("total") or 0)
+    done = int(progress.get("completed") or 0)
+    width = 20
+    filled = int(round((pct / 100.0) * width)) if total > 0 else 0
+    bar = "█" * filled + "░" * (width - filled)
+    size = f" ({done / (1024 ** 3):.2f}/{total / (1024 ** 3):.2f} GB)" if total > 0 else ""
+    msg = str(progress.get("status") or "Przetwarzanie...")[:40]
+    print(f"\r  [{bar}] {pct:5.1f}%{size} · {msg:<40}", end="", flush=True)
+
+
+def _refresh_cli_after_setup(
+    runtime: AppRuntime,
+    agent: AgentBase,
+    current_chat_id: str | None,
+    *,
+    provider_lock: threading.Lock | None = None,
+) -> AgentBase:
+    factory = runtime.provider_factory
+    if not runtime.config_locked and factory is not None:
+        runtime.provider = factory(runtime.settings)
+    runtime.provider_warning = None
+    new_agent = runtime.agent_factory(runtime.settings)
+    if current_chat_id:
+        try:
+            chat = runtime.chat_store.get(current_chat_id)
+            new_agent.load_history(chat.get("messages", []))
+            _bind_cli_chat(new_agent, runtime, current_chat_id)
+        except Exception:
+            pass
+    _ensure_cli_provider_ready(runtime, new_agent, provider_lock=provider_lock, announce=True)
+    return new_agent
+
+
+def _handle_cli_models(
+    runtime: AppRuntime,
+    agent: AgentBase,
+    current_chat_id: str | None,
+    *,
+    provider_lock: threading.Lock | None = None,
+) -> AgentBase:
+    from core.ModelCatalog import MODELS
+
+    service = _get_setup_service(runtime)
+    status = service.get_status(runtime.settings, locked=runtime.config_locked)
+    ollama_info = status.get("ollama") or {}
+    llama_info = status.get("llama") or {}
+    ollama_models = list(ollama_info.get("installed_models") or [])
+    ollama_set = set(ollama_models)
+    local_files = list(llama_info.get("installed_files") or [])
+
+    entries: list[dict[str, str]] = []
+    try:
+        provider_models = [m.id for m in runtime.provider.GetModels()]
+    except Exception:
+        provider_models = []
+
+    for mid in provider_models:
+        if llama_info.get("running") and mid == llama_info.get("active_model_id"):
+            continue
+        if (not llama_info.get("running")) and mid in ollama_set:
+            continue
+        entries.append({"name": mid, "engine": "provider", "label": mid, "path": ""})
+
+    for tag in ollama_models:
+        entries.append({"name": tag, "engine": "ollama", "label": f"{tag} (Ollama)", "path": ""})
+
+    for fname in local_files:
+        spec = next((m for m in MODELS if m.gguf_filename == fname), None)
+        model_name = spec.id if spec else fname
+        model_path = str(service.llama.models_dir / fname)
+        entries.append({"name": model_name, "engine": "local", "label": f"{model_name} (llama-server)", "path": model_path})
+
+    if not entries:
+        print("\033[33m[Jarvis] Brak pobranych modeli. Użyj /setup, aby pobrać model.\033[0m\n")
+        return agent
+
+    active_name = runtime.provider.model or runtime.settings.get("ollama_model") or ""
+    active_backend = str(runtime.settings.get("model_backend") or "")
+    print("\n\033[1mDostępne pobrane modele:\033[0m")
+    for idx, item in enumerate(entries, start=1):
+        is_active = item["name"] == active_name and (
+            item["engine"] == "provider"
+            or (active_backend == "local" and item["engine"] == "local")
+            or (active_backend != "local" and item["engine"] == "ollama")
+        )
+        tag_str = " \033[32m[AKTYWNY]\033[0m" if is_active else ""
+        print(f"  \033[36m[{idx}]\033[0m {item['label']}{tag_str}")
+    print("\033[2m(Aby pobrać nowe pakiety modeli, użyj /setup)\033[0m")
+
+    try:
+        raw = input("\nWybierz numer modelu [Enter / 'anuluj' = przerwij]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return agent
+    if not raw or raw.lower() in ("anuluj", "cancel", "q"):
+        print("\033[2mAnulowano wybór modelu.\033[0m\n")
+        return agent
+    if not raw.isdigit() or not 1 <= int(raw) <= len(entries):
+        print(f"\033[33mPodaj numer od 1 do {len(entries)}.\033[0m\n")
+        return agent
+    if runtime.config_locked:
+        print("\033[33m[System] Konfiguracja modelu jest zablokowana w tym trybie pracy.\033[0m\n")
+        return agent
+
+    chosen = entries[int(raw) - 1]
+    try:
+        if chosen["engine"] == "provider":
+            runtime.settings_store.update({"ollama_model": chosen["name"]})
+            runtime.provider.SetModel(chosen["name"])
+        elif chosen["engine"] == "ollama":
+            endpoint = str(ollama_info.get("endpoint") or "http://127.0.0.1:11434/v1")
+            service.llama.stop()
+            runtime.settings_store.update({
+                "model_backend": "ollama",
+                "ollama_endpoint": endpoint,
+                "ollama_model": chosen["name"],
+            })
+        else:
+            from pathlib import Path as _Path
+            from core.HardwareDetector import detect_hardware
+
+            hw = detect_hardware(service.data_dir)
+            service.llama.ensure_binary(hw)
+            endpoint = service.llama.start(_Path(chosen["path"]), chosen["name"], hw=hw)
+            runtime.settings_store.update({
+                "model_backend": "local",
+                "ollama_endpoint": endpoint,
+                "ollama_model": chosen["name"],
+                "local_model_id": chosen["name"],
+                "local_model_path": chosen["path"],
+            })
+    except Exception as exc:
+        print(f"\033[31m[Błąd] Nie udało się przełączyć modelu: {exc}\033[0m\n")
+        return agent
+
+    agent = _refresh_cli_after_setup(runtime, agent, current_chat_id, provider_lock=provider_lock)
+    if runtime.provider_warning:
+        print(f"\033[33m[Uwaga] {runtime.provider_warning}\033[0m\n")
+    else:
+        print(f"\033[32m[Jarvis] Aktywny model: {chosen['name']}.\033[0m\n")
+    return agent
+
+
+def _interactive_cli_setup(
+    runtime: AppRuntime,
+    agent: AgentBase | None = None,
+    current_chat_id: str | None = None,
+    *,
+    ask_engine: bool = True,
+    provider_lock: threading.Lock | None = None,
+) -> AgentBase | None:
+    if runtime.config_locked:
+        print("\033[33m[System] Konfiguracja modelu jest zablokowana w tym trybie pracy.\033[0m\n")
+        return agent
+
+    service = _get_setup_service(runtime)
+    status = service.get_status(runtime.settings, locked=False)
+    _render_cli_hardware(status)
+
+    engine = str(status.get("recommended_engine") or "local")
+    if ask_engine:
+        ollama_info = status.get("ollama") or {}
+        ollama_state = str(ollama_info.get("status") or "not_installed")
+        if ollama_state == "running":
+            installed_list = list(ollama_info.get("installed_models") or [])
+            models_note = (
+                ", ".join(installed_list[:5]) + ("..." if len(installed_list) > 5 else "")
+                if installed_list
+                else "brak pobranych modeli"
+            )
+            print(
+                f"\033[32m[Info] Masz już uruchomioną Ollamę ({models_note}). "
+                "Możesz użyć jej poniżej lub wybrać llama-server.\033[0m"
+            )
+        elif ollama_state == "installed_not_running":
+            print("\033[33m[Info] Masz już zainstalowaną Ollamę (obecnie zatrzymana).\033[0m")
+
+        default_num = "2" if engine == "ollama" else "1"
+        default_label = "Ollama" if default_num == "2" else "llama-server"
+        print("Silnik:  [1] llama-server   [2] Ollama (" + ollama_state + ")")
+        try:
+            raw_eng = input(f"Wybierz silnik [Enter = {default_num} ({default_label}), 'anuluj' = przerwij]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return agent
+        if raw_eng in ("anuluj", "cancel", "q"):
+            print("\033[2mAnulowano kreator konfiguracji.\033[0m\n")
+            return agent
+        if raw_eng in ("2", "ollama"):
+            engine = "ollama"
+        elif raw_eng in ("1", "local", "llama"):
+            engine = "local"
+
+        if engine == "ollama" and ollama_state != "running":
+            action = "start" if ollama_state == "installed_not_running" else "install"
+            prompt_txt = "Uruchomić Ollamę teraz? [T/n]: " if action == "start" else "Zainstalować Ollamę teraz? [T/n]: "
+            try:
+                ans = input(prompt_txt).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return agent
+            if ans in ("n", "nie"):
+                return agent
+            try:
+                res = service.handle_engine_action("ollama", action, confirmed=True)
+                if action == "install":
+                    if not res.get("ok"):
+                        print(f"\033[33m{res.get('message') or 'Wymagana instalacja ręczna Ollamy.'}\033[0m\n")
+                        return agent
+                    service.handle_engine_action("ollama", "start", confirmed=True)
+            except Exception as exc:
+                print(f"\033[31mBłąd Ollamy: {exc}\033[0m\n")
+                return agent
+
+    print(f"\n\033[1mPakiety modeli ({status.get('platform_label')})\033[0m")
+    indexed: list[dict[str, Any]] = []
+    rec_idx = 1
+    rec_id = str(status.get("recommended_model_id") or "")
+    for pack in status.get("packs") or []:
+        print(f"  \033[36m{pack.get('label')}\033[0m - {pack.get('summary')}")
+        for m in pack.get("models") or []:
+            indexed.append(m)
+            num = len(indexed)
+            if m.get("id") == rec_id:
+                rec_idx = num
+            tags = [t for cond, t in (
+                (m.get("is_recommended"), "Polecany"),
+                (m.get("installed"), "Zainstalowany"),
+                (m.get("status") == "too_heavy", "Za ciężki"),
+                (m.get("status") == "insufficient_disk", "Brak miejsca"),
+            ) if cond]
+            suffix = f" [{', '.join(tags)}]" if tags else ""
+            print(f"    [{num}] {m['id']:<12} ({m['family']}, {m['disk_gb']:.1f} GB, min {m['min_memory_gb']:.0f} GB){suffix}")
+
+    if not indexed:
+        return agent
+    try:
+        raw_model = input(f"\nWybierz numer [Enter = {rec_idx} ({rec_id}), 'anuluj' = przerwij]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return agent
+    if raw_model.lower() in ("anuluj", "cancel", "q"):
+        print("\033[2mAnulowano wybór modelu.\033[0m\n")
+        return agent
+    if raw_model and (not raw_model.isdigit() or not 1 <= int(raw_model) <= len(indexed)):
+        print("\033[33mNieprawidłowy numer modelu.\033[0m\n")
+        return agent
+    model_id = str(indexed[int(raw_model) - 1]["id"]) if raw_model else str(indexed[rec_idx - 1]["id"])
+
+    try:
+        confirm = input(f"Pobrać/uruchomić '{model_id}' przez '{engine}' i aktywować? [T/n]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return agent
+    if confirm in ("n", "nie"):
+        print("\033[2mAnulowano instalację.\033[0m\n")
+        return agent
+
+    try:
+        result = service.install_and_activate(
+            engine, model_id, runtime.settings_store, on_progress=_cli_progress_callback, confirmed=True
+        )
+        print()
+    except Exception as exc:
+        print(f"\n\033[31m[Błąd] Nie udało się skonfigurować modelu: {exc}\033[0m\n")
+        return agent
+
+    print(f"\033[32m[Gotowe] Aktywny model: {result.get('ollama_model')} ({result.get('engine')}).\033[0m\n")
+    if agent is not None:
+        return _refresh_cli_after_setup(runtime, agent, current_chat_id, provider_lock=provider_lock)
+    return None
+
+
+def run_cli_setup(runtime: AppRuntime) -> int:
+    """Uruchamia interaktywny kreator sprzętu, silnika i modelu z flagi --setup."""
+    _interactive_cli_setup(runtime, agent=None, ask_engine=True)
+    return 0
+
+
 def run_cli(runtime: AppRuntime) -> int:
     """Tryb CLI korzystający z tej samej pętli agenta co GUI."""
     Logger.VERBOSE = 1
@@ -542,6 +982,19 @@ def run_cli(runtime: AppRuntime) -> int:
     provider_lock = threading.Lock()
     watcher_stop = threading.Event()
     waiting_for_input = threading.Event()
+
+    if provider_warning and sys.stdin.isatty() and not getattr(runtime, "config_locked", False):
+        try:
+            ans = input("Brak aktywnego modelu. Uruchomić kreator konfiguracji (/setup) teraz? [T/n]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ans = "n"
+        if ans not in ("n", "nie"):
+            refreshed = _interactive_cli_setup(
+                runtime, agent, current_chat_id, ask_engine=True, provider_lock=provider_lock
+            )
+            if refreshed is not None:
+                agent = refreshed
+            provider_warning = getattr(runtime, "provider_warning", None)
 
     if provider_warning and sys.stdin.isatty():
         _start_cli_provider_watcher(
@@ -736,10 +1189,51 @@ def run_cli(runtime: AppRuntime) -> int:
                 state = "WŁĄCZONY" if show_thinking_live else "WYŁĄCZONY"
                 print(f"\033[2m[Jarvis] Podgląd myślenia na żywo: {state}.\033[0m\n")
                 continue
-            if cmd == "/logs":
-                Logger.VERBOSE = 3 if Logger.VERBOSE < 3 else 1
-                state = "WŁĄCZONE" if Logger.VERBOSE == 3 else "WYŁĄCZONE"
-                print(f"\033[2m[Jarvis] Logi diagnostyczne: {state}.\033[0m\n")
+            if cmd == "/logs" or cmd.startswith("/logs "):
+                parts = user_input.split(maxsplit=1)
+                _handle_cli_logs(runtime, parts[1] if len(parts) > 1 else "")
+                continue
+            if cmd in ("/hardware", "/system"):
+                service = _get_setup_service(runtime)
+                status = service.get_status(
+                    runtime.settings,
+                    locked=bool(getattr(runtime, "config_locked", False)),
+                )
+                _render_cli_hardware(status)
+                continue
+            if cmd == "/models":
+                agent = _handle_cli_models(
+                    runtime, agent, current_chat_id, provider_lock=provider_lock
+                )
+                continue
+            if cmd == "/setup":
+                refreshed = _interactive_cli_setup(
+                    runtime, agent, current_chat_id, ask_engine=True, provider_lock=provider_lock
+                )
+                if refreshed is not None:
+                    agent = refreshed
+                continue
+            if cmd == "/apikey":
+                if runtime.config_locked:
+                    print("\033[33m[System] Konfiguracja jest zablokowana w tym trybie pracy.\033[0m\n")
+                    continue
+                try:
+                    if sys.stdin.isatty():
+                        import getpass
+                        raw_key = getpass.getpass("Klucz API sesji (Enter = wyczyść): ").strip()
+                    else:
+                        raw_key = input("Klucz API sesji (Enter = wyczyść): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    print("\n\033[2mAnulowano.\033[0m\n")
+                    continue
+                runtime.set_api_key(raw_key)
+                agent = _refresh_cli_after_setup(
+                    runtime, agent, current_chat_id, provider_lock=provider_lock
+                )
+                if runtime.has_api_key():
+                    print("\033[32m[System] Zastosowano klucz API w pamięci sesji.\033[0m\n")
+                else:
+                    print("\033[2m[System] Wyczyszczono klucz API sesji.\033[0m\n")
                 continue
 
             ready, ready_msg = _ensure_cli_provider_ready(
@@ -748,7 +1242,7 @@ def run_cli(runtime: AppRuntime) -> int:
             if not ready:
                 print(f"\033[33m[System] {ready_msg}\033[0m")
                 print(
-                    "\033[2mDostępne w trybie offline: /chats, /load <id>, /export, "
+                    "\033[2mDostępne w trybie offline: /setup, /models, /hardware, /apikey, /chats, /load <id>, /export, "
                     "/tts, /devices, /logs, /reset, exit.\033[0m\n"
                 )
                 continue

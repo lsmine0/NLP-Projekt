@@ -5,12 +5,13 @@ import asyncio
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -68,6 +69,7 @@ class ApiState:
     runs: dict = field(default_factory=dict)
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
+    setup_service: Any = None
 
 
 def _runs(state) -> dict:
@@ -109,6 +111,22 @@ class MermaidRepairRequest(BaseModel):
 class MermaidSourceUpdateRequest(BaseModel):
     original_source: str = Field(max_length=6000)
     corrected_source: str = Field(max_length=6000)
+
+
+class SetupEngineRequest(BaseModel):
+    engine: str
+    action: str = "select"
+    confirmed: bool = False
+
+
+class SetupInstallRequest(BaseModel):
+    engine: str
+    model_id: str
+    confirmed: bool = False
+
+
+class SetupApiKeyRequest(BaseModel):
+    api_key: str = ""
 
 
 class SpeakRequest(BaseModel):
@@ -180,42 +198,41 @@ def public_attachment(attachment: Attachment) -> dict:
 def public_settings(settings: dict, request: Request = None) -> dict:
     state = _state(request)
     audio_enabled = state.audio_enabled
-configuration = model_configuration(state)
+    configuration = model_configuration(state)
 
-if state.runtime is not None:
-    config = getattr(state.runtime, "config", None)
+    if state.runtime is not None:
+        config = getattr(state.runtime, "config", None)
 
-    settings = dict(settings)
+        settings = dict(settings)
 
-    if getattr(state.runtime, "config_locked", False):
-        settings["ollama_endpoint"] = state.runtime.config.endpoint
-        settings["ollama_model"] = (
-            state.runtime.config.model or settings.get("ollama_model", "")
-        )
-    else:
-        if not configuration["endpoint_editable"]:
+        if getattr(state.runtime, "config_locked", False):
             settings["ollama_endpoint"] = state.runtime.config.endpoint
-
-        if not configuration["model_editable"]:
             settings["ollama_model"] = (
                 state.runtime.config.model or settings.get("ollama_model", "")
             )
+        else:
+            if not configuration["endpoint_editable"]:
+                settings["ollama_endpoint"] = state.runtime.config.endpoint
 
-    if os.environ.get("NLP_ALLOWED_DIRS") and config is not None:
-        settings = dict(
-            settings,
-            allowed_directories=[
-                str(path)
-                for path in getattr(config, "allowed_directories", ())
-                if path != getattr(config, "workspace", None)
-            ],
-        )
+            if not configuration["model_editable"]:
+                settings["ollama_model"] = (
+                    state.runtime.config.model or settings.get("ollama_model", "")
+                )
 
-    if os.environ.get("NLP_OUTSIDE_READ_POLICY") and config is not None:
-        settings = dict(
-            settings,
-            outside_read_policy=config.outside_read_policy,
-        )
+        if os.environ.get("NLP_ALLOWED_DIRS") and config is not None:
+            settings = dict(
+                settings,
+                allowed_directories=[
+                    str(path)
+                    for path in getattr(config, "allowed_directories", ())
+                    if path != getattr(config, "workspace", None)
+                ],
+            )
+
+        if os.environ.get("NLP_OUTSIDE_READ_POLICY") and config is not None:
+            settings = dict(
+                settings,
+                outside_read_policy=config.outside_read_policy,
             )
     return {
         **{k: v for k, v in settings.items() if k in SettingsStore.defaults()},
@@ -398,128 +415,129 @@ def put_settings(changes: dict, request: Request = None):
     if "system_prompt" in changes and not isinstance(changes["system_prompt"], str):
         return error("Prompt systemowy musi być tekstem.")
 
-stored_settings = settings_store.get()
-current_model = (
-    state.runtime.config.model
-    if state.runtime is not None and not config['model_editable']
-    else stored_settings.get('ollama_model', '')
-)
-current_endpoint = (
-    state.runtime.config.endpoint
-    if state.runtime is not None and not config['endpoint_editable']
-    else stored_settings.get('ollama_endpoint', '')
-)
-candidate_provider = None
-endpoint_changed = (
-    'ollama_endpoint' in changes
-    and changes['ollama_endpoint'] != current_endpoint
-)
-if (
-    'ollama_model' in changes
-    and changes['ollama_model']
-    and changes['ollama_model'] != current_model
-    and config['model_editable']
-    and state.runtime is not None
-):
-    provider = state.runtime.provider
-    if endpoint_changed and callable(state.runtime.provider_factory):
-        candidate_settings = dict(stored_settings, **changes)
+    stored_settings = settings_store.get()
+    current_model = (
+        state.runtime.config.model
+        if state.runtime is not None and not config['model_editable']
+        else stored_settings.get('ollama_model', '')
+    )
+    current_endpoint = (
+        state.runtime.config.endpoint
+        if state.runtime is not None and not config['endpoint_editable']
+        else stored_settings.get('ollama_endpoint', '')
+    )
+    candidate_provider = None
+    endpoint_changed = (
+        'ollama_endpoint' in changes
+        and changes['ollama_endpoint'] != current_endpoint
+    )
+    if (
+        'ollama_model' in changes
+        and changes['ollama_model']
+        and changes['ollama_model'] != current_model
+        and config['model_editable']
+        and state.runtime is not None
+    ):
+        provider = state.runtime.provider
+        factory = state.runtime.provider_factory
+        if endpoint_changed and factory is not None:
+            candidate_settings = dict(stored_settings, **changes)
+            try:
+                candidate_provider = factory(candidate_settings)
+            except Exception as exc:
+                Logger.printWarning(
+                    f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
+                )
+                return error('Provider modelu jest niedostępny.', 502)
+            provider = candidate_provider
         try:
-            candidate_provider = state.runtime.provider_factory(candidate_settings)
+            names = [model.id for model in provider.GetModels()]
         except Exception as exc:
+            if candidate_provider is not None:
+                candidate_provider.close()
+                if candidate_provider in state.runtime.providers:
+                    state.runtime.providers.remove(candidate_provider)
             Logger.printWarning(
-                f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
+                f'Nie można pobrać listy modeli ({type(exc).__name__}).'
             )
             return error('Provider modelu jest niedostępny.', 502)
-        provider = candidate_provider
-    try:
-        names = [model.id for model in provider.GetModels()]
-    except Exception as exc:
-        if candidate_provider is not None:
-            candidate_provider.close()
-            if candidate_provider in state.runtime.providers:
-                state.runtime.providers.remove(candidate_provider)
-        Logger.printWarning(
-            f'Nie można pobrać listy modeli ({type(exc).__name__}).'
-        )
-        return error('Provider modelu jest niedostępny.', 502)
-    if changes['ollama_model'] not in names:
-        if candidate_provider is not None:
-            candidate_provider.close()
-            if candidate_provider in state.runtime.providers:
-                state.runtime.providers.remove(candidate_provider)
-        return error('Wybrany model nie jest dostępny na serwerze.', 400)
+        if changes['ollama_model'] not in names:
+            if candidate_provider is not None:
+                candidate_provider.close()
+                if candidate_provider in state.runtime.providers:
+                    state.runtime.providers.remove(candidate_provider)
+            return error('Wybrany model nie jest dostępny na serwerze.', 400)
 
-if "max_response_tokens" in changes:
-    try:
-        tokens = int(changes["max_response_tokens"])
-    except (TypeError, ValueError):
-        return error("Limit tokenów odpowiedzi musi być liczbą całkowitą.")
-    if not 0 <= tokens <= 131072:
-        return error("Limit tokenów odpowiedzi musi być liczbą 0..131072.")
-    changes = dict(changes, max_response_tokens=tokens)
-
-for key, label in (
-    ("response_timeout", "Timeout odpowiedzi"),
-    ("stream_idle_timeout", "Timeout ciszy strumienia"),
-    ("tool_timeout", "Timeout narzędzia"),
-):
-    if key not in changes:
-        continue
-    try:
-        value = float(changes[key])
-    except (TypeError, ValueError):
-        return error(f"{label} musi być liczbą.")
-    if not 0 < value <= 86400:
-        return error(f"{label} musi być liczbą większą od 0 (maks. 86400 s).")
-    changes = dict(changes, **{key: value})
-
-if "allowed_directories" in changes:
-    if os.environ.get("NLP_ALLOWED_DIRS"):
-        return error(
-            "Katalogi robocze są ustawione przez NLP_ALLOWED_DIRS. "
-            "Zmień zmienną środowiskową i uruchom aplikację ponownie."
-        )
-    raw_directories = changes["allowed_directories"]
-    if not isinstance(raw_directories, list):
-        return error("Lista katalogów roboczych musi być tablicą ścieżek.")
-    config = getattr(state.runtime, "config", None)
-    base = getattr(config, "workspace", None) or Path.cwd()
-    resolved_directories: list[str] = []
-    for item in raw_directories:
-        if not isinstance(item, str) or not item.strip():
-            return error("Każdy katalog roboczy musi być niepustą ścieżką.")
-        path = Path(item).expanduser()
-        if not path.is_absolute():
-            path = base / path
+    if "max_response_tokens" in changes:
         try:
-            resolved = path.resolve(strict=True)
-        except OSError:
-            return error(f"Katalog nie istnieje: {item}")
-        if not resolved.is_dir():
-            return error(f"Ścieżka nie jest katalogiem: {item}")
-        text = str(resolved)
-        if text not in resolved_directories:
-            resolved_directories.append(text)
-    changes = dict(changes, allowed_directories=resolved_directories)
+            tokens = int(changes["max_response_tokens"])
+        except (TypeError, ValueError):
+            return error("Limit tokenów odpowiedzi musi być liczbą całkowitą.")
+        if not 0 <= tokens <= 131072:
+            return error("Limit tokenów odpowiedzi musi być liczbą 0..131072.")
+        changes = dict(changes, max_response_tokens=tokens)
 
-if "outside_read_policy" in changes:
-    if os.environ.get("NLP_OUTSIDE_READ_POLICY"):
-        return error(
-            "Polityka odczytu poza workspace jest ustawiona przez "
-            "NLP_OUTSIDE_READ_POLICY."
-        )
-    policy = normalize_policy(changes["outside_read_policy"])
-    if policy is None:
-        return error("Polityka odczytu musi być allow, ask lub deny.")
-    changes = dict(changes, outside_read_policy=policy)
+    for key, label in (
+        ("response_timeout", "Timeout odpowiedzi"),
+        ("stream_idle_timeout", "Timeout ciszy strumienia"),
+        ("tool_timeout", "Timeout narzędzia"),
+    ):
+        if key not in changes:
+            continue
+        try:
+            value = float(changes[key])
+        except (TypeError, ValueError):
+            return error(f"{label} musi być liczbą.")
+        if not 0 < value <= 86400:
+            return error(f"{label} musi być liczbą większą od 0 (maks. 86400 s).")
+        changes = dict(changes, **{key: value})
+
+    if "allowed_directories" in changes:
+        if os.environ.get("NLP_ALLOWED_DIRS"):
+            return error(
+                "Katalogi robocze są ustawione przez NLP_ALLOWED_DIRS. "
+                "Zmień zmienną środowiskową i uruchom aplikację ponownie."
+            )
+        raw_directories = changes["allowed_directories"]
+        if not isinstance(raw_directories, list):
+            return error("Lista katalogów roboczych musi być tablicą ścieżek.")
+        runtime_config = getattr(state.runtime, "config", None)
+        base = getattr(runtime_config, "workspace", None) or Path.cwd()
+        resolved_directories: list[str] = []
+        for item in raw_directories:
+            if not isinstance(item, str) or not item.strip():
+                return error("Każdy katalog roboczy musi być niepustą ścieżką.")
+            path = Path(item).expanduser()
+            if not path.is_absolute():
+                path = base / path
+            try:
+                resolved = path.resolve(strict=True)
+            except OSError:
+                return error(f"Katalog nie istnieje: {item}")
+            if not resolved.is_dir():
+                return error(f"Ścieżka nie jest katalogiem: {item}")
+            text = str(resolved)
+            if text not in resolved_directories:
+                resolved_directories.append(text)
+        changes = dict(changes, allowed_directories=resolved_directories)
+
+    if "outside_read_policy" in changes:
+        if os.environ.get("NLP_OUTSIDE_READ_POLICY"):
+            return error(
+                "Polityka odczytu poza workspace jest ustawiona przez "
+                "NLP_OUTSIDE_READ_POLICY."
+            )
+        policy = normalize_policy(changes["outside_read_policy"])
+        if policy is None:
+            return error("Polityka odczytu musi być allow, ask lub deny.")
+        changes = dict(changes, outside_read_policy=policy)
 
     settings = settings_store.update(changes)
     if "allowed_directories" in changes or "outside_read_policy" in changes:
         handle = _runtime_tool_handle(request)
         if handle is not None:
-            config = getattr(state.runtime, "config", None)
-            workspace = getattr(config, "workspace", None) or Path.cwd()
+            runtime_config = getattr(state.runtime, "config", None)
+            workspace = getattr(runtime_config, "workspace", None) or Path.cwd()
             directories = [workspace] + [
                 Path(item) for item in settings.get("allowed_directories", [])
             ]
@@ -555,6 +573,164 @@ if "outside_read_policy" in changes:
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
     return public_settings(settings, request)
+
+
+def _setup_service(state):
+    runtime = getattr(state, "runtime", None)
+    service = getattr(runtime, "setup_service", None) if runtime is not None else None
+    if service is None:
+        service = getattr(state, "setup_service", None)
+    if service is None:
+        from core.ModelSetup import ModelSetupService
+
+        cfg = getattr(runtime, "config", None) if runtime is not None else None
+        data_dir = getattr(cfg, "data_dir", None)
+        if data_dir is None:
+            data_dir = state.settings_store.path.parent
+        service = ModelSetupService(data_dir=data_dir)
+        try:
+            state.setup_service = service
+        except Exception:
+            pass
+    return service
+
+
+def _refresh_runtime_provider(state, updated_settings: dict) -> None:
+    sessions = getattr(state, "sessions", None)
+    if isinstance(sessions, dict):
+        sessions.clear()
+    _runs(state).clear()
+    runtime = getattr(state, "runtime", None)
+    if runtime is None:
+        return
+    runtime.provider_warning = None
+    factory = getattr(runtime, "provider_factory", None)
+    if not getattr(runtime, "config_locked", False) and callable(factory):
+        try:
+            runtime.provider = factory(updated_settings)
+        except Exception as exc:
+            Logger.printWarning(f"Nie udało się odświeżyć providera po konfiguracji modelu: {exc}")
+
+
+def _effective_provider_endpoint(state) -> str:
+    runtime = getattr(state, "runtime", None)
+    if runtime is not None and not model_configuration(state)["endpoint_editable"]:
+        cfg = getattr(runtime, "config", None)
+        if cfg is not None:
+            return str(getattr(cfg, "endpoint", "") or "").strip()
+    provider = getattr(runtime, "provider", None) if runtime is not None else None
+    base_url = getattr(provider, "base_url", None)
+    if isinstance(base_url, str) and base_url.strip():
+        return base_url.strip()
+    return str(state.settings_store.get().get("ollama_endpoint", "") or "").strip()
+
+
+def _is_endpoint_reachable(endpoint: str) -> bool:
+    parsed = urlsplit(endpoint)
+    host = parsed.hostname
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        host = "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    timeout = 0.4 if host in ("127.0.0.1", "::1") else 2.0
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+@router.get("/api/setup/ping")
+def get_setup_ping(request: Request = None):
+    state = _state(request)
+    return {"reachable": _is_endpoint_reachable(_effective_provider_endpoint(state))}
+
+
+@router.get("/api/setup/status")
+def get_setup_status(request: Request = None):
+    state = _state(request)
+    cfg = model_configuration(state)
+    locked = (not cfg["model_editable"]) or (not cfg["endpoint_editable"])
+    service = _setup_service(state)
+    status = service.get_status(state.settings_store.get(), locked=locked)
+    runtime = getattr(state, "runtime", None)
+    has_key_fn = getattr(runtime, "has_api_key", None) if runtime is not None else None
+    status["has_api_key"] = (
+        bool(has_key_fn())
+        if callable(has_key_fn)
+        else bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("OLLAMA_API_KEY"))
+    )
+    return status
+
+
+@router.post("/api/setup/api-key")
+def post_setup_api_key(req: SetupApiKeyRequest, request: Request = None):
+    state = _state(request)
+    cfg = model_configuration(state)
+    if not cfg["endpoint_editable"] or not cfg["model_editable"]:
+        return error(cfg["endpoint_reason"] or cfg["model_reason"] or "Konfiguracja modelu jest zablokowana.", 409)
+    runtime = getattr(state, "runtime", None)
+    set_key = getattr(runtime, "set_api_key", None) if runtime is not None else None
+    if callable(set_key):
+        set_key(req.api_key)
+    _refresh_runtime_provider(state, state.settings_store.get())
+    has_key_fn = getattr(runtime, "has_api_key", None) if runtime is not None else None
+    return {"ok": True, "has_api_key": bool(has_key_fn()) if callable(has_key_fn) else False}
+
+
+@router.post("/api/setup/engine")
+def post_setup_engine(req: SetupEngineRequest, request: Request = None):
+    state = _state(request)
+    cfg = model_configuration(state)
+    if not cfg["model_editable"] or not cfg["endpoint_editable"]:
+        return error(cfg["model_reason"] or cfg["endpoint_reason"] or "Konfiguracja modelu jest zablokowana.", 409)
+    service = _setup_service(state)
+    try:
+        endpoint = state.settings_store.get().get("ollama_endpoint", "http://127.0.0.1:11434/v1")
+        result = service.handle_engine_action(
+            req.engine,
+            req.action,
+            confirmed=req.confirmed,
+            settings_store=state.settings_store,
+            endpoint=endpoint,
+        )
+    except ValueError as exc:
+        return error(str(exc), 400)
+    except Exception as exc:
+        return error(str(exc), 500)
+    if req.engine == "ollama" and req.action == "start" and result.get("ok"):
+        _refresh_runtime_provider(state, state.settings_store.get())
+    return result
+
+
+@router.post("/api/setup/models/install")
+def post_setup_model_install(req: SetupInstallRequest, request: Request = None):
+    state = _state(request)
+    cfg = model_configuration(state)
+    if not cfg["model_editable"] or not cfg["endpoint_editable"]:
+        return error(cfg["model_reason"] or cfg["endpoint_reason"] or "Konfiguracja modelu jest zablokowana.", 409)
+    service = _setup_service(state)
+    try:
+        task = service.start_background_install(
+            req.engine,
+            req.model_id,
+            state.settings_store,
+            confirmed=req.confirmed,
+            on_complete=lambda updated: _refresh_runtime_provider(state, updated),
+        )
+        return {"ok": True, "task": task}
+    except ValueError as exc:
+        return error(str(exc), 400)
+    except RuntimeError as exc:
+        return error(str(exc), 409)
+
+
+@router.post("/api/setup/models/cancel")
+def post_setup_model_cancel(request: Request = None):
+    state = _state(request)
+    service = _setup_service(state)
+    return {"cancelled": service.cancel_install()}
 
 
 @router.get("/api/models")
@@ -1281,7 +1457,13 @@ def create_app(*, runtime=None, runtime_factory=None):
             yield
         finally:
             if hasattr(application.state, 'api'):
-                application.state.api.sessions.clear()
+                api_state = application.state.api
+                api_state.sessions.clear()
+                if getattr(api_state, 'setup_service', None) is not None and getattr(current, 'setup_service', None) is None:
+                    try:
+                        api_state.setup_service.close()
+                    except Exception:
+                        pass
                 del application.state.api
             if owned:
                 current.close()
@@ -1326,6 +1508,17 @@ class _DesktopGuiApi:
         except OSError as exc:
             return {"saved": False, "error": str(exc)}
         return {"saved": True, "path": str(target)}
+
+    def open_external_url(self, url: str) -> dict:
+        raw = str(url or "").strip()
+        parsed = urlsplit(raw)
+        if parsed.scheme.lower() not in ("http", "https", "mailto"):
+            return {"opened": False, "error": "Dozwolone są wyłącznie linki http(s) oraz mailto."}
+        try:
+            import webbrowser
+            return {"opened": bool(webbrowser.open(raw, new=2))}
+        except Exception as exc:
+            return {"opened": False, "error": str(exc)}
 
 
 def start_gui(
@@ -1376,7 +1569,16 @@ def start_gui(
             js_api=desktop_api,
         )
         desktop_api._window = window
-        webview.start()
+        from importlib.util import find_spec
+
+        if (
+            sys.platform.startswith("linux")
+            and not os.environ.get("PYWEBVIEW_GUI")
+            and find_spec("qtpy") is not None
+        ):
+            webview.start(gui="qt")
+        else:
+            webview.start()
     finally:
         server.should_exit = True
         thread.join(timeout=5)

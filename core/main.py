@@ -4,7 +4,7 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -34,6 +34,7 @@ from core.Cli import (
     _render_thinking_block,
     _start_cli_provider_watcher,
     run_cli,
+    run_cli_setup,
 )
 
 from core.Attachments import AttachmentStore
@@ -44,6 +45,7 @@ from core.RuntimeConfig import RuntimeConfig
 from core.ModelProvider import ModelProvider, create_provider
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
+from core.ModelSetup import ModelSetupService
 
 
 class StartupError(RuntimeError):
@@ -93,6 +95,23 @@ class AppRuntime:
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
+    setup_service: ModelSetupService | None = None
+    _api_key_state: dict[str, str | None] = field(
+        default_factory=lambda: {"value": None}, repr=False
+    )
+
+    def set_api_key(self, key: str | None) -> None:
+        self._api_key_state["value"] = (
+            key.strip() or None if isinstance(key, str) else None
+        )
+
+    def has_api_key(self) -> bool:
+        if self._api_key_state.get("value"):
+            return True
+        if os.environ.get("OPENAI_API_KEY") or os.environ.get("OLLAMA_API_KEY"):
+            return True
+        cfg = self.config
+        return bool(cfg is not None and cfg.api_key and cfg.api_key != "ollam")
 
     @property
     def settings(self) -> dict:
@@ -141,6 +160,12 @@ class AppRuntime:
             except Exception:
                 pass
 
+        if self.setup_service is not None:
+            try:
+                self.setup_service.close()
+            except Exception:
+                pass
+
         if "core.WebGui" in sys.modules:
             try:
                 sys.modules["core.WebGui"].sessions.clear()
@@ -160,6 +185,9 @@ CONFIG_DESCRIPTIONS: dict[str, str] = {
     "show_history": "Pokazywanie paska historii rozmów w GUI (true / false)",
     "tool_policies": "Nadpisania polityk narzędzi {nazwa: allow|ask|deny}",
     "tool_risk_policies": "Domyślne polityki per ryzyko {read|write|destructive|external: allow|ask|deny}",
+    "model_backend": "Silnik modeli: auto / local (llama-server) / ollama",
+    "local_model_id": "ID lokalnego modelu GGUF używanego przez llama-server",
+    "local_model_path": "Ścieżka do pliku .gguf dla llama-server",
 }
 
 DEFAULT_MCP_CONFIG_NAME = "mcp_servers.json"
@@ -383,10 +411,26 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
     Logger.printInfo(
         f"Logi: {Logger.log_file_path()} | audit: {audit_log.path}"
     )
+    setup_service = ModelSetupService(data_dir=config.data_dir)
+    if (
+        not args.benchmark
+        and not getattr(args, "setup", False)
+        and not os.environ.get("NLP_ENDPOINT")
+        and settings.get("model_backend") == "local"
+    ):
+        local_endpoint = setup_service.try_auto_start_saved_local(settings)
+        if local_endpoint:
+            settings = settings_store.update({"ollama_endpoint": local_endpoint})
+            config = RuntimeConfig.from_env(settings, provider_name=args.provider)
+
     providers = []
+    api_key_state: dict[str, str | None] = {"value": None}
 
     def provider_factory(current_settings):
         cfg = RuntimeConfig.from_env(current_settings, provider_name=args.provider)
+        session_key = api_key_state.get("value")
+        if session_key:
+            cfg = replace(cfg, api_key=session_key)
         provider = create_provider(cfg, tool_handle)
         providers.append(provider)
         return provider
@@ -435,7 +479,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
                             Logger.printWarning(msg)
         stt, tts = build_audio(no_audio=args.no_audio, settings=settings)
     except Exception:
-        for component in [provider, mcp_handle]:
+        for component in [provider, mcp_handle, setup_service]:
             close = getattr(component, 'close', None)
             if callable(close):
                 close()
@@ -470,6 +514,8 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         attachment_store=attachment_store,
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
+        setup_service=setup_service,
+        _api_key_state=api_key_state,
     )
 
 
@@ -500,12 +546,14 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
     Logger.printInfo(f"Logi: {Logger.log_file_path()} | audit: {audit_log.path}")
     make_provider = provider_factory or create_provider
     providers = []
+    api_key_state: dict[str, str | None] = {"value": None}
 
     def factory(settings):
         # Explicit config/env owns backend configuration; no credentials enter SettingsStore.
-        from dataclasses import replace
         model = config.model or settings.get('ollama_model', '')
-        p = make_provider(replace(config, model=model), tools)
+        session_key = api_key_state.get("value")
+        resolved_cfg = replace(config, model=model, api_key=session_key) if session_key else replace(config, model=model)
+        p = make_provider(resolved_cfg, tools)
         providers.append(p)
         return p
 
@@ -534,7 +582,9 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           agent_factory=agent_factory, audio_enabled=False,
                           attachment_store=attachment_store,
                           config=config, provider_factory=factory, providers=providers, config_locked=True,
-                          interaction_broker=interaction_broker, audit_log=audit_log)
+                          interaction_broker=interaction_broker, audit_log=audit_log,
+                          setup_service=ModelSetupService(data_dir=config.data_dir),
+                          _api_key_state=api_key_state)
     except Exception:
         primary.close()
         interaction_broker.close()
@@ -568,6 +618,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
         "Przykłady użycia:\n"
         "  python main.py                                    # uruchomienie GUI (domyślnie)\n"
         "  python main.py --cli                              # uruchomienie czatu w terminalu\n"
+        "  python main.py --setup                            # kreator wyboru silnika i domyślnego modelu\n"
         "  python main.py --config                           # wyświetlenie aktualnych ustawień i pomocy\n"
         "  python main.py --config ollama_model=qwen3.5:4b   # zmiana modelu w ustawieniach i start\n"
         "  python main.py --config moj_config.json           # wczytanie ustawień ze wskazanego pliku JSON\n"
@@ -584,6 +635,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gui", action="store_true", help="Uruchom GUI (domyślnie).")
     mode.add_argument("--cli", action="store_true", help="Uruchom tryb konsolowy CLI.")
+    mode.add_argument("--setup", action="store_true", help="Uruchom kreator wyboru silnika i modelu.")
     mode.add_argument("--benchmark", action="store_true", help="Uruchom benchmark.")
 
     parser.add_argument(
@@ -626,7 +678,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     if extra and not args.benchmark:
         parser.error(f"Nieznane argumenty: {' '.join(extra)}")
 
-    if not args.cli and not args.benchmark:
+    if not args.cli and not args.benchmark and not args.setup:
         args.gui = True
 
     return args, extra
@@ -646,6 +698,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.benchmark:
             return run_benchmark(runtime, extra_args)
+
+        if args.setup:
+            return int(run_cli_setup(runtime))
 
         if args.cli:
             return run_cli(runtime)
