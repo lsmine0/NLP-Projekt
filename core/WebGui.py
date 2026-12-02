@@ -1569,7 +1569,16 @@ def start_gui(
             js_api=desktop_api,
         )
         desktop_api._window = window
-        webview.start()
+        from importlib.util import find_spec
+
+        if (
+            sys.platform.startswith("linux")
+            and not os.environ.get("PYWEBVIEW_GUI")
+            and find_spec("qtpy") is not None
+        ):
+            webview.start(gui="qt")
+        else:
+            webview.start()
     finally:
         server.should_exit = True
         thread.join(timeout=5)
