@@ -1,0 +1,62 @@
+{
+  "servers": {
+    "github_readonly": {
+      "transport": "stdio",
+      "command": "/ABS/PATH/github-mcp-server",
+      "args": [
+        "stdio",
+        "--read-only",
+        "--tools",
+        "issue_read"
+      ],
+      "enabled": false,
+      "timeout_s": 15,
+      "startup_timeout_s": 60,
+      "risk": [
+        "external",
+        "read"
+      ],
+      "tools": {
+        "allow": [
+          "issue_read"
+        ],
+        "deny": [],
+        "ask": [
+          "issue_read"
+        ]
+      },
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    },
+    "notion_via_bridge": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote@<PINNED_VERSION>",
+        "https://mcp.notion.com/mcp"
+      ],
+      "enabled": false,
+      "timeout_s": 20,
+      "startup_timeout_s": 120,
+      "risk": [
+        "external"
+      ],
+      "tools": {
+        "allow": [
+          "notion-search",
+          "notion-fetch"
+        ],
+        "deny": [],
+        "ask": [
+          "notion-search",
+          "notion-fetch"
+        ]
+      },
+      "env": {
+        "MCP_REMOTE_CONFIG_DIR": "${HOME}/.mcp-auth/jarvis-notion-research"
+      }
+    }
+  }
+}
