@@ -1,0 +1,20 @@
+{
+  "description": "Issue #85: wycinanie obiektów na podstawie opisu. Ramki [left, top, right, bottom] w pikselach oryginału, right/bottom wyłączne. Twarz = od linii włosów do brody, bez uszu, szyi i reszty fryzury. box = null: obiektu nie ma na zdjęciu.",
+  "test_cases": [
+    {"id": "C01", "image": "01_portret.jpg", "size": [640, 800], "prompt": "Wytnij twarz.", "box": [165, 245, 475, 645]},
+    {"id": "C02", "image": "02_sylwetka.jpg", "size": [640, 962], "prompt": "Wytnij twarz.", "box": [302, 154, 377, 249]},
+    {"id": "C03", "image": "03_profil.jpg", "size": [640, 640], "prompt": "Wytnij twarz.", "box": [162, 155, 290, 433]},
+    {"id": "C04", "image": "04_okulary.jpg", "size": [640, 360], "prompt": "Wytnij twarz.", "box": [232, 43, 372, 247]},
+    {"id": "C05", "image": "05_grupa.jpg", "size": [1920, 1280], "prompt": "Wytnij twarz osoby po lewej.", "box": [840, 345, 1007, 542]},
+    {"id": "C06", "image": "06_pies.jpg", "size": [640, 1026], "prompt": "Wytnij psa.", "box": [180, 270, 471, 898]},
+    {"id": "C07", "image": "07_pies_kot.jpg", "size": [640, 960], "prompt": "Wytnij kota.", "box": [0, 506, 418, 857]},
+    {"id": "C08", "image": "08_kubki.jpg", "size": [640, 427], "prompt": "Wytnij czerwony kubek.", "box": [262, 167, 377, 320]},
+    {"id": "C09", "image": "09_biurko.jpg", "size": [640, 427], "prompt": "Wytnij myszkę.", "box": [362, 344, 465, 382]},
+    {"id": "C10", "image": "10_ulica.jpg", "size": [640, 853], "prompt": "Wytnij samochód.", "box": [92, 391, 600, 564]},
+    {"id": "C11", "image": "11_znak.jpg", "size": [640, 427], "prompt": "Wytnij żółty znak ze strzałką.", "box": [484, 180, 538, 235]},
+    {"id": "C12", "image": "12_duze.jpg", "size": [4000, 6000], "prompt": "Wytnij kobietę.", "box": [860, 3030, 1635, 4665]},
+    {"id": "C13", "image": "13_pionowe.jpg", "size": [1333, 2000], "prompt": "Wytnij rowerzystę razem z rowerem.", "box": [381, 1108, 647, 1605]},
+    {"id": "C14", "image": "14_brak.jpg", "size": [1600, 2000], "prompt": "Wytnij psa.", "box": null},
+    {"id": "C15", "image": "05_grupa.jpg", "size": [1920, 1280], "prompt": "Wytnij twarz osoby po prawej.", "box": [1535, 300, 1665, 530]}
+  ]
+}
