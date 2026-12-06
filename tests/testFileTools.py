@@ -15,6 +15,7 @@ from tools.FileTools import (
     delete_file,
     list_directory,
     search_in_files,
+    search_files_by_concept,
     get_file_info,
     find_files 
 )
@@ -233,6 +234,131 @@ class FileToolsTests(unittest.TestCase):
             result["skipped_files"][0]["path"],
             str(binary_file),
         )
+
+    def test_search_files_by_concept_ranks_content_matches(self):
+        report = self.directory / "overview.md"
+        report.write_text(
+            "Raport kwartalny.\nWyniki sprzedaży są pozytywne.",
+            encoding="utf-8",
+        )
+        unrelated = self.directory / "notes.txt"
+        unrelated.write_text(
+            "Lista zakupów na weekend.",
+            encoding="utf-8",
+        )
+
+        result = search_files_by_concept(
+            str(self.directory),
+            "podsumowanie wyników",
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["matches_count"], 1)
+        self.assertEqual(result["matches"][0]["path"], str(report))
+        self.assertGreater(result["matches"][0]["score"], 0)
+        self.assertEqual(
+            result["matches"][0]["snippets"][0]["line_number"],
+            2,
+        )
+
+    def test_search_files_by_concept_accepts_related_terms(self):
+        self.file_path.write_text(
+            "Bezpieczeństwo aplikacji: polityka uprawnień i zgoda użytkownika.",
+            encoding="utf-8",
+        )
+
+        result = search_files_by_concept(
+            str(self.directory),
+            "security",
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["matches_count"], 1)
+        self.assertIn(
+            "bezpieczenstwo",
+            result["matches"][0]["matched_terms"],
+        )
+
+    def test_search_files_by_concept_rejects_empty_query(self):
+        result = search_files_by_concept(str(self.directory), " ")
+
+        self.assertFalse(result["success"])
+        self.assertIn("error", result)
+
+    def test_search_files_by_concept_finds_gui_checklist(self):
+        checklist = self.directory / "GUI_CHECKLIST.md"
+        checklist.write_text(
+            "# Raport checklisty GUI: konfiguracja modeli i przepływy czatu\n"
+            "Wykonano testy automatyczne i ręczną checklistę interfejsu.\n"
+            "Sprawdzono model, ustawienia, Mermaid, zgodę i zatrzymanie czatu.",
+            encoding="utf-8",
+        )
+        other = self.directory / "notes.md"
+        other.write_text("Lista zakupów i zwykłe notatki.", encoding="utf-8")
+
+        result = search_files_by_concept(
+            str(self.directory),
+            "wyniki testów interfejsu użytkownika",
+            extensions=[".md"],
+        )
+
+        self.assertTrue(result["success"])
+        self.assertGreaterEqual(result["matches_count"], 1)
+        self.assertEqual(result["matches"][0]["path"], str(checklist))
+
+    def test_search_files_by_concept_ranks_approval_over_generic_agent_text(self):
+        approval_doc = self.directory / "permissions.md"
+        approval_doc.write_text(
+            "Wymagaj uzyskania zgody przed modyfikacją plików.\n"
+            "Zapis blokuj, dopóki użytkownik nie zatwierdzi operacji.",
+            encoding="utf-8",
+        )
+        generic_doc = self.directory / "agent.md"
+        generic_doc.write_text(
+            "Agent użytkownika analizuje ustawienia aplikacji.",
+            encoding="utf-8",
+        )
+
+        result = search_files_by_concept(
+            str(self.directory),
+            "przed zmianą danych użytkownik musi wyrazić zgodę "
+            "na działanie agenta",
+            extensions=[".md"],
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(
+            result["matches"][0]["path"],
+            str(approval_doc),
+        )
+        self.assertIn(
+            "zgody",
+            result["matches"][0]["snippets"][0]["line"],
+        )
+
+    def test_search_files_by_concept_finds_images_from_paraphrase(self):
+        vision_doc = self.directory / "vision.md"
+        vision_doc.write_text(
+            "Agent przyjmuje obrazy i analizuje je przez model vision.",
+            encoding="utf-8",
+        )
+        unrelated_doc = self.directory / "general.md"
+        unrelated_doc.write_text(
+            "Dokument opisuje strukturę repozytorium.",
+            encoding="utf-8",
+        )
+
+        result = search_files_by_concept(
+            str(self.directory),
+            "system analizuje zdjęcia przesłane w rozmowie "
+            "i opisuje ich zawartość",
+            extensions=[".md"],
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["matches"][0]["path"], str(vision_doc))
+        self.assertIn("vision", result["matches"][0]["snippets"][0]["line"])
+
     def test_get_file_info(self):
         content = "Przykładowa treść"
         self.file_path.write_bytes(content.encode("utf-8"))
