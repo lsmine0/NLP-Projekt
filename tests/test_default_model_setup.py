@@ -825,7 +825,17 @@ def test_session_api_key_endpoint_never_persists_or_leaks(
 
         runtime.config_locked = True
         locked_resp = client.post("/api/setup/api-key", json={"api_key": "sk-blocked"})
-        assert locked_resp.status_code == 409
+        assert locked_resp.status_code == 200
+        assert locked_resp.json() == {"ok": True, "has_api_key": True}
+        assert isinstance(runtime.provider, _FakeProvider)
+        assert runtime.provider.api_key == "sk-blocked"
+        # Zamrożony endpoint/mdoel nie zmieniają się, mimo to klucz działa
+        endpoint_resp = client.post("/api/setup/api-key", json={"api_key": "sk-rotated"})
+        assert endpoint_resp.status_code == 200
+        assert runtime.provider.api_key == "sk-rotated"
+        text = settings_store.path.read_text(encoding="utf-8") if settings_store.path.is_file() else ""
+        assert "sk-blocked" not in text
+        assert "sk-rotated" not in text
 
 
 def test_cli_apikey_sets_and_clears_without_echo(

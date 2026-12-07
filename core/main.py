@@ -548,11 +548,22 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
     providers = []
     api_key_state: dict[str, str | None] = {"value": None}
 
+    def resolve_runtime_settings(settings):
+        # Env vars (NLP_ENDPOINT/NLP_MODEL) remain hard pins; otherwise the
+        # settings store owns the endpoint and model after startup.
+        endpoint = os.environ.get('NLP_ENDPOINT') or settings.get('ollama_endpoint') or config.endpoint
+        model = os.environ.get('NLP_MODEL') or settings.get('ollama_model') or config.model
+        return endpoint, model
+
     def factory(settings):
-        # Explicit config/env owns backend configuration; no credentials enter SettingsStore.
-        model = config.model or settings.get('ollama_model', '')
+        endpoint, model = resolve_runtime_settings(settings)
         session_key = api_key_state.get("value")
-        resolved_cfg = replace(config, model=model, api_key=session_key) if session_key else replace(config, model=model)
+        resolved_cfg = replace(
+            config,
+            endpoint=endpoint,
+            model=model,
+            api_key=session_key or config.api_key,
+        )
         p = make_provider(resolved_cfg, tools)
         providers.append(p)
         return p
@@ -561,10 +572,11 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
     try:
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
+            endpoint, model = resolve_runtime_settings(settings)
             settings = dict(
                 settings,
-                ollama_endpoint=config.endpoint,
-                ollama_model=config.model or settings.get('ollama_model', ''),
+                ollama_endpoint=endpoint,
+                ollama_model=model,
                 max_response_tokens=config.max_response_tokens,
                 response_timeout=config.response_timeout,
                 stream_idle_timeout=config.stream_idle_timeout,
@@ -581,7 +593,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           tool_handle=tools, provider=primary, stt=stt, tts=tts,
                           agent_factory=agent_factory, audio_enabled=False,
                           attachment_store=attachment_store,
-                          config=config, provider_factory=factory, providers=providers, config_locked=True,
+                          config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
                           _api_key_state=api_key_state)
