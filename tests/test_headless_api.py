@@ -127,27 +127,53 @@ def test_two_apps_do_not_share_sessions_or_storage(tmp_path):
     assert all(p.closed == 1 for p in lp + rp)
 
 
-def test_settings_cannot_store_key_or_change_pinned_endpoint(tmp_path):
-    app, _ = setup_app(tmp_path)
+def test_settings_apply_endpoint_key_and_model_and_stay_session_only(tmp_path):
+    """Ustawienia zmieniają serwer/klucz/model i realnie przebudowują providera."""
+    app, providers = setup_app(tmp_path, models=('model-a', 'model-b'), model='model-a')
     with TestClient(app) as client:
         settings = client.get('/api/settings').json()
         model_config = settings['model_configuration']
-        assert model_config['endpoint_editable'] is False
-        assert model_config['model_editable'] is False
-        assert model_config['endpoint_reason']
-        assert model_config['model_reason']
+        assert model_config['endpoint_editable'] is True
+        assert model_config['model_editable'] is True
+        assert model_config['endpoint_reason'] == ''
+        assert model_config['model_reason'] == ''
         model_list = client.get('/api/models').json()
-        assert model_list['model_configuration'] == model_config
-        assert client.put('/api/settings', json={'api_key': 'do-not-save'}).status_code == 400
-        assert client.put('/api/settings', json={'ollama_endpoint': 'http://user:secret@host'}).status_code == 400
-        rejected = client.put('/api/settings', json={'ollama_model': 'model-b'})
-        assert rejected.status_code == 400
-        assert rejected.json()['error']
-        assert client.put('/api/settings', json={'theme': 'light'}).status_code == 200
-        text = (tmp_path / 'data/settings.json').read_text()
-        assert 'do-not-save' not in text
-        assert 'private-secret' not in text
+        # current bierze się z initial config (settings.json nie istnieje jeszcze)
+        assert model_list['current'] == 'model-a'
+        assert model_list['model_configuration']['endpoint_editable'] is True
+
+        # Klucz API: zapis sesji, nigdy w settings.json, trwale w providerze
+        resp = client.put('/api/settings', json={'api_key': 'sk-session-123'})
+        assert resp.status_code == 200
+        runtime = app.state.api.runtime
+        assert runtime.has_api_key()
+        assert runtime.provider.config.api_key == 'sk-session-123'
+        # Wyczyszczenie klucza sesji przywraca skonfigurowany klucz providera
+        resp = client.put('/api/settings', json={'api_key': ''})
+        assert resp.status_code == 200
+        runtime = app.state.api.runtime
+        assert runtime.provider.config.api_key == 'private-secret'
+
+        # Endpoint: potwierdzenie formatu, zapis oraz przebudowa providera
+        resp = client.put('/api/settings', json={'ollama_endpoint': 'http://other.example/v1'})
+        assert resp.status_code == 200
+        assert app.state.api.runtime.provider.base_url == 'http://other.example/v1'
+        bad = client.put('/api/settings', json={'ollama_endpoint': 'http://user:secret@host'})
+        assert bad.status_code == 400
+
+        # Model: zapis nawet bez obecności na liście serwera
+        resp = client.put('/api/settings', json={'ollama_model': 'not-on-server-model'})
+        assert resp.status_code == 200
+        assert resp.json()['ollama_model'] == 'not-on-server-model'
+        settings_text = (tmp_path / 'data/settings.json').read_text()
+        assert 'not-on-server-model' in settings_text
+        assert 'sk-session-123' not in settings_text
+        assert 'private-secret' not in settings_text
+        assert client.get('/api/settings').json()['ollama_model'] == 'not-on-server-model'
         assert 'private-secret' not in client.get('/api/settings').text
+        assert 'sk-session-123' not in client.get('/api/settings').text
+
+        assert client.put('/api/settings', json={'theme': 'light'}).status_code == 200
         assert client.get('/api/settings').json()['audio_enabled'] is False
         assert client.post('/api/stt/start').status_code == 503
         assert client.post('/api/stt/stop').status_code == 503
@@ -192,25 +218,24 @@ def test_saved_model_missing_from_nonempty_model_list_is_preserved(tmp_path):
         assert models['current'] == 'saved-model'
 
 
-def test_unavailable_model_cannot_be_saved(tmp_path):
+def test_unavailable_model_can_be_saved(tmp_path):
+    """Model nie obecny na liście serwera można zapisać i zastosować."""
     app, _ = setup_app(tmp_path, models=('model-a',), model='')
     with TestClient(app) as client:
-        app.state.api.runtime.config_locked = False
         response = client.put('/api/settings', json={'ollama_model': 'not-installed'})
-        assert response.status_code == 400
-        assert response.json()['error']
-        assert client.get('/api/settings').json()['ollama_model'] == ''
+        assert response.status_code == 200
+        assert response.json()['ollama_model'] == 'not-installed'
+        assert client.get('/api/settings').json()['ollama_model'] == 'not-installed'
 
 
-def test_model_update_is_rejected_if_provider_connection_is_lost(tmp_path):
+def test_model_update_is_accepted_despite_lost_connection(tmp_path):
+    """Zmiana modelu jest akceptowana nawet gdy lista modeli jest nieosiągalna."""
     app, providers = setup_app(tmp_path, models=('model-a', 'model-b'), model='')
     with TestClient(app) as client:
-        app.state.api.runtime.config_locked = False
         providers[0].available = False
         response = client.put('/api/settings', json={'ollama_model': 'model-b'})
-        assert response.status_code == 502
-        assert response.json()['error']
-        assert client.get('/api/settings').json()['ollama_model'] == ''
+        assert response.status_code == 200
+        assert response.json()['ollama_model'] == 'model-b'
 
 
 def test_process_model_lock_does_not_lock_editable_endpoint(tmp_path, monkeypatch):
@@ -239,6 +264,12 @@ def test_process_endpoint_lock_does_not_lock_editable_model(tmp_path, monkeypatc
             '/api/settings', json={'ollama_endpoint': 'http://other.example/v1'}
         ).status_code == 400
         assert client.put('/api/settings', json={'ollama_model': 'model-b'}).status_code == 200
+        # Klucz API nadal działa pod zamrożonym endpoint
+        runtime = app.state.api.runtime
+        resp = client.put('/api/settings', json={'api_key': 'sk-session-key'})
+        assert resp.status_code == 200
+        assert runtime.has_api_key()
+        assert runtime.provider.config.api_key == 'sk-session-key'
 
 
 def test_environment_configuration_and_secret_repr(tmp_path):

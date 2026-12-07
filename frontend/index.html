@@ -823,7 +823,12 @@
             resize: vertical;
             font: inherit;
         }
-        #settings .inline { display: flex; gap: 8px; }
+        #settings .inline { display: flex; gap: 8px; align-items: center; }
+        .model-picker-row { display: flex; gap: 8px; align-items: center; }
+        .model-picker-row #model-select { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 8px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--bg-main); color: var(--text-primary); }
+        .model-custom-row { margin-top: 8px; }
+        .model-custom-row #ollama-model { flex: 1 1 auto; width: 100%; min-width: 0; height: 40px; padding: 0 8px; }
+        #model-picker-help { font-size: 12px; color: var(--text-secondary); margin-top: 6px; display: block; }
         #settings .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
         .secondary, .primary {
             display: inline-flex;
@@ -1218,12 +1223,18 @@
             </label>
             <label class="field">
                 <span>Model</span>
-                <div class="inline">
-                    <select id="ollama-model"></select>
+                <div class="model-picker-row">
+                    <select id="model-select" aria-label="Wybierz model z listy">
+                        <option value="__custom_model__">— Niestandardowa nazwa (wpisz) —</option>
+                    </select>
                     <button class="secondary" id="refresh-models" type="button">
                         <i class="ph ph-arrows-clockwise"></i> Odśwież
                     </button>
                 </div>
+                <div id="model-custom-row" style="display:none;">
+                    <input id="ollama-model" type="text" placeholder="Wpisz własną nazwę modelu (np. unsloth/Inkling-2-Mini-GGUF)" aria-label="Niestandardowa nazwa modelu">
+                </div>
+                <small id="model-picker-help">Domyślnie wybierz model z listy. Jeśli model nie jest w liście, wybierz opcję „Niestandardowa nazwa” i wpisz jego nazwę.</small>
             </label>
             <p class="settings-hint" id="model-config-hint" role="status" aria-live="polite"></p>
             <div class="setup-panel" id="setup-panel">
@@ -3324,9 +3335,70 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         $("save-tool-policies").addEventListener("click", saveToolPolicies);
 
+        const CUSTOM_MODEL_SENTINEL = "__custom_model__";
+
+        function allModelSelectOptions() {
+            return Array.from($("model-select").options);
+        }
+
+        function syncModelPickerInput() {
+            const select = $("model-select");
+            const input = $("ollama-model");
+            const custom = select.value === CUSTOM_MODEL_SENTINEL;
+            const visible = custom;
+            $("model-custom-row").style.display = visible ? "block" : "none";
+            if (visible) {
+                input.disabled = modelConfiguration.model_editable === false;
+            } else {
+                input.value = "";
+                input.disabled = true;
+            }
+            return visible;
+        }
+
+        function setModelPicker(value, { custom = false } = {}) {
+            const select = $("model-select");
+            const input = $("ollama-model");
+            const known = allModelSelectOptions().some(
+                (o) => o.value === value && o.value !== CUSTOM_MODEL_SENTINEL
+            );
+            if (value && !custom && known) {
+                select.value = value;
+                input.value = "";
+            } else {
+                select.value = CUSTOM_MODEL_SENTINEL;
+                input.value = value || "";
+            }
+            syncModelPickerInput();
+        }
+
+        function populateModelSelect(value, models) {
+            const select = $("model-select");
+            const opts = [];
+            const sentinel = value === CUSTOM_MODEL_SENTINEL ? "" : value;
+            if (sentinel && !models.includes(sentinel)) {
+                opts.push({
+                    value: sentinel,
+                    label: `${sentinel} (zapisany model — niedostępny na liście)`,
+                    detected: false,
+                });
+            }
+            models.forEach((model) => opts.push({ value: model, label: model, detected: true }));
+            opts.push({ value: CUSTOM_MODEL_SENTINEL, label: "— Niestandardowa nazwa (wpisz) —", custom: true });
+            select.replaceChildren(...opts.map(({ value, label }) => {
+                const opt = document.createElement("option");
+                opt.value = value;
+                opt.textContent = label;
+                return opt;
+            }));
+            setModelPicker(value);
+            return select;
+        }
+
         function fillSettingsForm() {
             const audioOff = settings.audio_enabled === false;
             $("ollama-endpoint").value = settings.ollama_endpoint ?? "";
+            setModelPicker(settings.ollama_model ?? "", { custom: !settings.ollama_model });
             $("system-prompt").value = settings.system_prompt ?? "";
             $("max-chats").value = settings.max_chats ?? 0;
             $("max-age-days").value = settings.max_age_days ?? 0;
@@ -3354,29 +3426,31 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         function updateModelControls() {
             const endpoint = $("ollama-endpoint");
-            const settingsModel = $("ollama-model");
+            const settingsSelect = $("model-select");
+            const settingsCustomInput = $("ollama-model");
             const quickModel = $("quick-model");
             const endpointEditable = modelConfiguration.endpoint_editable !== false;
             const modelEditable = modelConfiguration.model_editable !== false;
             endpoint.disabled = !endpointEditable;
-            settingsModel.disabled = !modelEditable || availableModels.length === 0;
-            quickModel.disabled = !modelEditable || availableModels.length === 0;
+            settingsSelect.disabled = !modelEditable;
+            settingsCustomInput.disabled = !modelEditable;
+            quickModel.disabled = !modelEditable;
 
             const reasons = [
                 !endpointEditable ? modelConfiguration.endpoint_reason : "",
                 !modelEditable ? modelConfiguration.model_reason : "",
                 modelEditable && availableModels.length === 0
-                    ? "Niedostępna lista modeli — sprawdź połączenie z serwerem."
+                    ? "Lista modeli niedostępna — wybierz opcję „Niestandardowa nazwa” i wpisz nazwę modelu (zapiszemy ją mimo wszystko)."
                     : "",
             ].filter(Boolean);
             $("model-config-hint").textContent = reasons.join(" ");
             endpoint.title = !endpointEditable ? modelConfiguration.endpoint_reason : "";
-            settingsModel.title = !modelEditable ? modelConfiguration.model_reason : "";
+            settingsSelect.title = !modelEditable ? modelConfiguration.model_reason : "";
+            settingsCustomInput.title = !modelEditable ? modelConfiguration.model_reason : "";
             quickModel.title = !modelEditable ? modelConfiguration.model_reason : "";
-            const keyLocked = !endpointEditable || !modelEditable;
-            $("api-key-input").disabled = keyLocked;
-            $("apply-api-key").disabled = keyLocked;
-            $("clear-api-key").disabled = keyLocked;
+            $("api-key-input").disabled = false;
+            $("apply-api-key").disabled = false;
+            $("clear-api-key").disabled = false;
         }
 
         let lastConnected = null;
@@ -3385,14 +3459,13 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         function markDisconnected(reasonText = "") {
             availableModels = [];
             const fallback = lastCurrentModel || settings.ollama_model || "";
-            const label = fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem";
-            [$("ollama-model"), $("quick-model")].forEach((el) => {
-                const opt = document.createElement("option");
-                opt.value = fallback;
-                opt.textContent = label;
-                el.replaceChildren(opt);
-                el.value = fallback;
-            });
+            populateModelSelect(fallback, []);
+            const quick = $("quick-model");
+            const opt = document.createElement("option");
+            opt.value = fallback;
+            opt.textContent = fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem";
+            quick.replaceChildren(opt);
+            quick.value = fallback;
             if (reasonText) $("settings-status").textContent = reasonText;
             setConnection(false);
             updateModelControls();
@@ -3402,19 +3475,17 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         }
 
         async function loadModels({ refreshSetup = true } = {}) {
-            const select = $("ollama-model");
             const quickSelect = $("quick-model");
             const status = $("settings-status");
-            const setOptions = (items, selected) => {
-                [select, quickSelect].forEach((el) => {
-                    el.replaceChildren(...items.map(({ value, label }) => {
-                        const opt = document.createElement("option");
-                        opt.value = value;
-                        opt.textContent = label;
-                        return opt;
-                    }));
-                    if (selected) el.value = selected;
-                });
+            const setQuick = (items, selected) => {
+                // quick-model: szybki wybór wykrytych modeli + zapisany, nierozpoznany.
+                quickSelect.replaceChildren(...items.map(({ value, label }) => {
+                    const opt = document.createElement("option");
+                    opt.value = value;
+                    opt.textContent = label;
+                    return opt;
+                }));
+                if (selected) quickSelect.value = selected;
             };
             try {
                 const result = await api("/api/models");
@@ -3423,18 +3494,23 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 modelConfiguration = result.model_configuration || modelConfiguration;
                 availableModels = models;
                 if (current) lastCurrentModel = current;
-                const items = models.map((model) => ({ value: model, label: model }));
+
+                // quick-model: wykryte modele + zapisany model jeśli niedosłownie dopasowany.
+                const quickItems = models.map((model) => ({ value: model, label: model }));
                 if (current && !models.includes(current)) {
-                    items.unshift({
+                    quickItems.unshift({
                         value: current,
                         label: `${current} (zapisany model — niedostępny na liście)`,
                     });
                 }
-                if (!items.length) items.push({ value: "", label: "Brak modeli" });
-                setOptions(items, current);
+                if (!quickItems.length) quickItems.push({ value: "", label: "Brak modeli" });
+                setQuick(quickItems, current);
+
+                populateModelSelect(current, models);
+                const undetected = current && !models.includes(current);
                 status.textContent = !models.length
-                    ? "Serwer nie zwrócił żadnych modeli."
-                    : current && !models.includes(current)
+                    ? "Serwer nie zwrócił żadnych modeli — wybierz opcję „Niestandardowa nazwa” i wpisz nazwę modelu."
+                    : undetected
                         ? `Zapisany model „${current}” nie jest dostępny na liście serwera.`
                         : "";
                 const connected = Boolean(current && models.includes(current));
@@ -3481,7 +3557,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         $("quick-model").addEventListener("change", async (event) => {
             const selectedModel = event.target.value;
-            if (!selectedModel || !availableModels.includes(selectedModel)) {
+            if (!selectedModel) {
                 await loadModels();
                 return;
             }
@@ -3499,12 +3575,18 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         $("refresh-models").addEventListener("click", () => loadModels());
 
+        $("model-select").addEventListener("change", () => {
+            const custom = syncModelPickerInput();
+            if (custom) {
+                const input = $("ollama-model");
+                if (!input.value) input.focus();
+            }
+        });
+
         async function saveSettings(reload = true) {
             const status = $("settings-status");
 
 const changes = {
-    ollama_endpoint: $("ollama-endpoint").value.trim(),
-    ollama_model: $("ollama-model").value,
     system_prompt: $("system-prompt").value,
     max_chats: Math.max(0, parseInt($("max-chats").value, 10) || 0),
     max_age_days: Math.max(0, parseInt($("max-age-days").value, 10) || 0),
@@ -3527,21 +3609,27 @@ if (!toolsData?.outside_read_locked) {
 }
             try {
                 const pendingKey = $("api-key-input").value.trim();
-                if (pendingKey && modelConfiguration.endpoint_editable !== false) {
+                if (pendingKey) {
                     await applyApiKey(pendingKey, { reloadAfter: false });
                 }
+                const endpointValue = $("ollama-endpoint").value.trim();
                 if (
                     modelConfiguration.endpoint_editable !== false
-                    && $("ollama-endpoint").value.trim() !== (settings.ollama_endpoint || "")
+                    && endpointValue
+                    && endpointValue !== (settings.ollama_endpoint || "")
                 ) {
-                    changes.ollama_endpoint = $("ollama-endpoint").value.trim();
+                    changes.ollama_endpoint = endpointValue;
                 }
+                const customModelSelected = $("model-select").value === CUSTOM_MODEL_SENTINEL;
+                const modelValue = customModelSelected
+                    ? ($("ollama-model").value || "").trim()
+                    : ($("model-select").value || "").trim();
                 if (
                     modelConfiguration.model_editable !== false
-                    && availableModels.includes($("ollama-model").value)
-                    && $("ollama-model").value !== lastCurrentModel
+                    && modelValue
+                    && modelValue !== lastCurrentModel
                 ) {
-                    changes.ollama_model = $("ollama-model").value;
+                    changes.ollama_model = modelValue;
                 }
                 settings = await api("/api/settings", {
                     method: "PUT",

@@ -195,6 +195,24 @@ def public_attachment(attachment: Attachment) -> dict:
     }
 
 
+def _compatible_model_names(name: str, names: list) -> bool:
+    """Czy nazwa z ustawień pasuje do listy modeli serwera: dokładnie albo w
+    postaci bazowej przed ':' (np. 'unsloth/Inkling-2-Mini-GGUF' pasuje do
+    'unsloth/Inkling-2-Mini-GGUF:UD-IQ2_XXS')."""
+    name = str(name or '').strip()
+    if not name:
+        return False
+    for item in names or ():
+        item_name = str(item or '').strip()
+        if not item_name:
+            continue
+        if item_name == name:
+            return True
+        if item_name.split(':', 1)[0] == name:
+            return True
+    return False
+
+
 def public_settings(settings: dict, request: Request = None) -> dict:
     state = _state(request)
     audio_enabled = state.audio_enabled
@@ -205,19 +223,14 @@ def public_settings(settings: dict, request: Request = None) -> dict:
 
         settings = dict(settings)
 
-        if getattr(state.runtime, "config_locked", False):
-            settings["ollama_endpoint"] = state.runtime.config.endpoint
+        # Zamrożone z env (NLP_ENDPOINT/NLP_MODEL) wartości pozostają wskazywane
+        # w widoku; resztę ustawień podmienia w pamięci magazyn.
+        if os.environ.get("NLP_ENDPOINT") and config is not None:
+            settings["ollama_endpoint"] = config.endpoint
+        if os.environ.get("NLP_MODEL") and config is not None:
             settings["ollama_model"] = (
-                state.runtime.config.model or settings.get("ollama_model", "")
+                config.model or settings.get("ollama_model", "")
             )
-        else:
-            if not configuration["endpoint_editable"]:
-                settings["ollama_endpoint"] = state.runtime.config.endpoint
-
-            if not configuration["model_editable"]:
-                settings["ollama_model"] = (
-                    state.runtime.config.model or settings.get("ollama_model", "")
-                )
 
         if os.environ.get("NLP_ALLOWED_DIRS") and config is not None:
             settings = dict(
@@ -375,34 +388,53 @@ def get_settings(request: Request = None):
     return public_settings(settings_store.get(), request)
 
 
+def _effective_settings_value(runtime, settings_store, key):
+    """Bieżna wartość klucza konfiguracji z uwzględnieniem env/lock procesu."""
+    process_locked = bool(runtime is not None and getattr(runtime, 'config_locked', False))
+    env_pinned = bool(os.environ.get('NLP_ENDPOINT' if key == 'ollama_endpoint' else 'NLP_MODEL'))
+    if env_pinned and runtime is not None:
+        return (
+            runtime.config.endpoint if key == 'ollama_endpoint'
+            else (runtime.config.model or settings_store.get().get('ollama_model', ''))
+        )
+    if process_locked and runtime is not None:
+        return (
+            runtime.config.endpoint if key == 'ollama_endpoint'
+            else (runtime.config.model or settings_store.get().get('ollama_model', ''))
+        )
+    return settings_store.get().get(key, '')
+
+
 @router.put("/api/settings")
 def put_settings(changes: dict, request: Request = None):
     state = _state(request)
     settings_store = state.settings_store
     sessions = state.sessions
+    runtime = state.runtime
     config = model_configuration(state)
-    if state.runtime is not None and getattr(state.runtime, 'config_locked', False):
-        for key, value, editable, reason in (
-            ('ollama_endpoint', state.runtime.config.endpoint, config['endpoint_editable'], config['endpoint_reason']),
-            ('ollama_model', state.runtime.config.model or settings_store.get().get('ollama_model', ''),
-             config['model_editable'], config['model_reason']),
-        ):
-            if key in changes and not editable and changes[key] != value:
+
+    # Zamrożone wartości (env/process lock) tylko wtedy, gdy zmieniana jest innej wartości.
+    for key, editable, reason in (
+        ('ollama_endpoint', config['endpoint_editable'], config['endpoint_reason']),
+        ('ollama_model', config['model_editable'], config['model_reason']),
+    ):
+        if key in changes and not editable:
+            current = _effective_settings_value(runtime, settings_store, key)
+            if changes[key] != current:
                 return error(reason)
-    else:
-        for key, editable, reason in (
-            ('ollama_endpoint', config['endpoint_editable'], config['endpoint_reason']),
-            ('ollama_model', config['model_editable'], config['model_reason']),
-        ):
-            if key in changes and not editable:
-                current = (
-                    state.runtime.config.endpoint if key == 'ollama_endpoint'
-                    else state.runtime.config.model or settings_store.get().get('ollama_model', '')
-                )
-                if changes[key] != current:
-                    return error(reason)
-    if any(k.lower() in ('api_key', 'openai_api_key', 'ollama_api_key', 'authorization', 'token') for k in changes):
-        return error('Klucze API należy ustawić w środowisku procesu, nie w settings.json.')
+
+    # Klucz API sesji — w pamięci, nigdy w settings.json.
+    api_key_raw = None
+    for key in list(changes):
+        if str(key).lower() in ('api_key', 'openai_api_key', 'ollama_api_key', 'authorization', 'token'):
+            api_key_raw = changes.pop(key)
+            break
+    changes = dict(changes)
+    if api_key_raw is not None:
+        set_key = getattr(runtime, 'set_api_key', None) if runtime is not None else None
+        if callable(set_key):
+            set_key(api_key_raw)
+
     if any(key in changes for key in ('tool_policies', 'tool_risk_policies')):
         return error('Polityki narzędzi zmieniaj przez PUT /api/tools/policies.')
     if 'ollama_endpoint' in changes:
@@ -414,59 +446,23 @@ def put_settings(changes: dict, request: Request = None):
         return error("Adres serwera nie może być pusty.")
     if "system_prompt" in changes and not isinstance(changes["system_prompt"], str):
         return error("Prompt systemowy musi być tekstem.")
+    if "ollama_model" in changes and not isinstance(changes["ollama_model"], str):
+        return error("Model musi być tekstem.")
 
     stored_settings = settings_store.get()
-    current_model = (
-        state.runtime.config.model
-        if state.runtime is not None and not config['model_editable']
-        else stored_settings.get('ollama_model', '')
-    )
-    current_endpoint = (
-        state.runtime.config.endpoint
-        if state.runtime is not None and not config['endpoint_editable']
-        else stored_settings.get('ollama_endpoint', '')
-    )
-    candidate_provider = None
+    current_model = _effective_settings_value(runtime, settings_store, 'ollama_model')
+    current_endpoint = _effective_settings_value(runtime, settings_store, 'ollama_endpoint')
     endpoint_changed = (
         'ollama_endpoint' in changes
         and changes['ollama_endpoint'] != current_endpoint
     )
-    if (
+    model_changed = (
         'ollama_model' in changes
-        and changes['ollama_model']
+        and bool(changes.get('ollama_model'))
         and changes['ollama_model'] != current_model
         and config['model_editable']
-        and state.runtime is not None
-    ):
-        provider = state.runtime.provider
-        factory = state.runtime.provider_factory
-        if endpoint_changed and factory is not None:
-            candidate_settings = dict(stored_settings, **changes)
-            try:
-                candidate_provider = factory(candidate_settings)
-            except Exception as exc:
-                Logger.printWarning(
-                    f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
-                )
-                return error('Provider modelu jest niedostępny.', 502)
-            provider = candidate_provider
-        try:
-            names = [model.id for model in provider.GetModels()]
-        except Exception as exc:
-            if candidate_provider is not None:
-                candidate_provider.close()
-                if candidate_provider in state.runtime.providers:
-                    state.runtime.providers.remove(candidate_provider)
-            Logger.printWarning(
-                f'Nie można pobrać listy modeli ({type(exc).__name__}).'
-            )
-            return error('Provider modelu jest niedostępny.', 502)
-        if changes['ollama_model'] not in names:
-            if candidate_provider is not None:
-                candidate_provider.close()
-                if candidate_provider in state.runtime.providers:
-                    state.runtime.providers.remove(candidate_provider)
-            return error('Wybrany model nie jest dostępny na serwerze.', 400)
+        and runtime is not None
+    )
 
     if "max_response_tokens" in changes:
         try:
@@ -532,6 +528,34 @@ def put_settings(changes: dict, request: Request = None):
             return error("Polityka odczytu musi być allow, ask lub deny.")
         changes = dict(changes, outside_read_policy=policy)
 
+    candidate_provider = None
+    provider = runtime.provider if runtime is not None else None
+    if provider is not None and (endpoint_changed or model_changed):
+        factory = getattr(runtime, 'provider_factory', None)
+        if endpoint_changed and factory is not None:
+            candidate_settings = dict(stored_settings, **changes)
+            try:
+                candidate_provider = factory(candidate_settings)
+            except Exception as exc:
+                Logger.printWarning(
+                    f'Nie można utworzyć providera dla zmienionego endpointu ({type(exc).__name__}).'
+                )
+                return error('Provider modelu jest niedostępny.', 502)
+            provider = candidate_provider
+        # Model może nie być obecny na liście serwera (np. serwer zwraca variant
+        # `model:UD-IQ2_XXS`) — promujemy wpis, a nie odrzucamy.
+        try:
+            names = [model.id for model in provider.GetModels()]
+        except Exception as exc:
+            Logger.printWarning(
+                f'Nie można pobrać listy modeli ({type(exc).__name__}) - zapisuję mimo wszystko.'
+            )
+            names = None
+        if names is not None and model_changed and changes['ollama_model'] not in names:
+            Logger.printWarning(
+                f'Wybrany model {changes["ollama_model"]!r} nie jest obecny na liście serwera - zapisuję mimo wszystko.'
+            )
+
     settings = settings_store.update(changes)
     if "allowed_directories" in changes or "outside_read_policy" in changes:
         handle = _runtime_tool_handle(request)
@@ -546,16 +570,19 @@ def put_settings(changes: dict, request: Request = None):
                 primary_root=workspace,
                 outside_read_policy=settings.get("outside_read_policy", "ask"),
             )
-    if any(
-        key in changes
-        for key in (
-            "ollama_endpoint",
-            "ollama_model",
-            "system_prompt",
-            "max_response_tokens",
-            "response_timeout",
-            "stream_idle_timeout",
-            "tool_timeout",
+    if (
+        api_key_raw is not None
+        or any(
+            key in changes
+            for key in (
+                "ollama_endpoint",
+                "ollama_model",
+                "system_prompt",
+                "max_response_tokens",
+                "response_timeout",
+                "stream_idle_timeout",
+                "tool_timeout",
+            )
         )
     ):
         sessions.clear()
@@ -563,13 +590,17 @@ def put_settings(changes: dict, request: Request = None):
         if state.interaction_broker is not None:
             state.interaction_broker.cancel_all_pending()
             state.interaction_broker.clear_session_allows()
-    if "ollama_endpoint" in changes or "ollama_model" in changes:
-        if state.runtime is not None and not state.runtime.config_locked:
-            state.runtime.provider = (
-                candidate_provider
-                if candidate_provider is not None
-                else state.runtime.provider_factory(settings)
-            )
+    if endpoint_changed or model_changed or api_key_raw is not None:
+        runtime = getattr(state, "runtime", None)
+        if runtime is not None and callable(getattr(runtime, "provider_factory", None)):
+            try:
+                runtime.provider = (
+                    candidate_provider
+                    if candidate_provider is not None
+                    else runtime.provider_factory(settings)
+                )
+            except Exception as exc:
+                Logger.printWarning(f"Nie udało się odświeżyć providera po zmianie ustawień: {exc}")
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
     return public_settings(settings, request)
@@ -605,7 +636,7 @@ def _refresh_runtime_provider(state, updated_settings: dict) -> None:
         return
     runtime.provider_warning = None
     factory = getattr(runtime, "provider_factory", None)
-    if not getattr(runtime, "config_locked", False) and callable(factory):
+    if callable(factory):
         try:
             runtime.provider = factory(updated_settings)
         except Exception as exc:
@@ -667,14 +698,12 @@ def get_setup_status(request: Request = None):
 @router.post("/api/setup/api-key")
 def post_setup_api_key(req: SetupApiKeyRequest, request: Request = None):
     state = _state(request)
-    cfg = model_configuration(state)
-    if not cfg["endpoint_editable"] or not cfg["model_editable"]:
-        return error(cfg["endpoint_reason"] or cfg["model_reason"] or "Konfiguracja modelu jest zablokowana.", 409)
     runtime = getattr(state, "runtime", None)
     set_key = getattr(runtime, "set_api_key", None) if runtime is not None else None
     if callable(set_key):
         set_key(req.api_key)
-    _refresh_runtime_provider(state, state.settings_store.get())
+    if runtime is not None:
+        _refresh_runtime_provider(state, state.settings_store.get())
     has_key_fn = getattr(runtime, "has_api_key", None) if runtime is not None else None
     return {"ok": True, "has_api_key": bool(has_key_fn()) if callable(has_key_fn) else False}
 
@@ -757,9 +786,13 @@ def get_models(request: Request = None):
         if state.runtime is not None and not model_configuration(state)['model_editable']
         else ''
     )
+    configured = locked_model or settings_store.get().get('ollama_model', '') or ''
+    if not configured and state.runtime is not None:
+        cfg = getattr(state.runtime, 'config', None)
+        configured = cfg.model if cfg is not None else ''
     return {
         'models': names,
-        'current': locked_model or settings_store.get()['ollama_model'] or (names[0] if names else ''),
+        'current': configured or (names[0] if names else ''),
         'model_configuration': model_configuration(state),
     }
 
@@ -1426,8 +1459,13 @@ def readiness(request: Request):
         try:
             provider = state.runtime.provider
             names = [m.id for m in provider.GetModels()]
-            model = (state.runtime.config.model if state.runtime.config_locked else '') or state.settings_store.get().get('ollama_model')
-            components['provider'] = bool(names) and (not model or model in names)
+            cfg = getattr(state.runtime, 'config', None)
+            settings_model = state.settings_store.get().get('ollama_model', '') or ''
+            if os.environ.get('NLP_MODEL') and cfg is not None and cfg.model:
+                model = cfg.model
+            else:
+                model = settings_model or (cfg.model if cfg is not None else '') or ''
+            components['provider'] = bool(names) and (not model or _compatible_model_names(model, names))
         except Exception:
             pass  # Never expose endpoint, credentials, paths or raw exception text.
     ready = all(components.values())

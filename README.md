@@ -46,7 +46,7 @@ Polecenia wykonuj z głównego folderu repozytorium. Import modułu i utworzenie
 | `CHAT_DATA_DIR` | Katalog ustawień, czatów, logów, audytu i załączników, domyślnie `data/` w repozytorium |
 | `NLP_LOG_FILE` | Opcjonalna ścieżka pliku logu; domyślnie `$CHAT_DATA_DIR/logs/app.log` |
 
-Dla endpointu/modelu headless zachowuje odczyt istniejącego `settings.json`, jeśli nie ustawiono `NLP_ENDPOINT`/`NLP_MODEL`. Obsługiwane są też dotychczasowe `OLLAMA_ENDPOINT`/`OLLAMA_MODEL` jako wartości domyślne ustawień. Klucza ani timeoutu/workspace nie zapisuje się w `settings.json`. W trybie headless endpoint i model są ustalane przy starcie procesu; zmiana przez `/api/settings` jest odrzucana (pozostałe ustawienia GUI nadal można zapisywać). Endpoint nie może zawierać loginu, hasła ani parametrów query. Klucz podawaj nagłówkiem przez konfigurację providera, nigdy w adresie URL.
+Dla endpointu/modelu headless zachowuje odczyt istniejącego `settings.json`, jeśli nie ustawiono `NLP_ENDPOINT`/`NLP_MODEL`. Obsługiwane są też dotychczasowe `OLLAMA_ENDPOINT`/`OLLAMA_MODEL` jako wartości domyślne ustawień. Endpoint i model w trybie headless można zmieniać przez `/api/settings` — zmiana jest kasowana od razu (sesje/providery są przebudowane) i zapisywana w `settings.json`. Env (`NLP_ENDPOINT`/`NLP_MODEL`) nadal pozostaje twardym przypineniem i ma pierwszeństwo. Klucze API nigdy nie są zapisywane w `settings.json`; ustawiane są w pamięci sesji przez `/api/settings` (`api_key`) albo `/api/setup/api-key`. Endpoint nie może zawierać loginu, hasła ani parametrów query; klucz podawaj nagłówkiem przez konfigurację providera, nigdy w adresie URL.
 
 Przykład macOS/Linux:
 

@@ -50,15 +50,54 @@ class OllamaHandler:
         return self.client.models.list()
 
     def SetModel(self, ModelName):
-        if ModelName in [model.id for model in self.GetModels()]:
-            # #51: stary cache metadanych (capabilities/vision, num_ctx) jest nieaktualny.
-            self._model_info_cache.clear()
-            self.model = ModelName
-            Logger.printInfo(f"Model {ModelName} set on endpoint.")
-            return True
-        else: 
-            Logger.printWarning(f"model {ModelName} not available on this Ollama endpoint")
+        """Ustawia nazwę modelu na providerze.
+
+        Nazwa może nie być obecna na liście serwera (np. serwer podaje wariant
+        `unsloth/Inkling-2-Mini-GGUF:UD-IQ2_XXS`, a użytkownik chce zapisać nazwę
+        bazową `unsloth/Inkling-2-Mini-GGUF`) - wtedy ustawiamy ją mimo wszystko,
+        zamiast odrzucać żądanie. NIEPOTWIERDZONA nazwa (serwer nieosiągalny)
+        również jest akceptowana; błąd wystąpi dopiero w czasie zapytania.
+        """
+        name = str(ModelName or '').strip()
+        if not name:
             return False
+        try:
+            names = [model.id for model in self.GetModels()]
+        except Exception as exc:
+            Logger.printWarning(
+                f"Nie można potwierdzić modelu {name!r} podczas SetModel "
+                f"({type(exc).__name__}) - ustawiam go mimo wszystko."
+            )
+            names = None
+        if names is not None and name not in names:
+            base_matches = [n for n in names if str(n).split(':', 1)[0] == name]
+            hint = f" (serwer podaje wariant {base_matches[0]!r})" if base_matches else ''
+            Logger.printWarning(
+                f"Model {name} nie jest obecny na liście serwera{hint} - ustawiam go mimo wszystko."
+            )
+        # #51: stary cache metadanych (capabilities/vision, num_ctx) jest nieaktualny.
+        self._model_info_cache.clear()
+        self.model = name
+        Logger.printInfo(f"Model {name} set on endpoint.")
+        return True
+
+    @staticmethod
+    def model_names_compatible(name: str, names: list) -> bool:
+        """True gdy nazwa z ustawień pasuje do listy modeli serwera:
+        dokładnie albo jako nazwa bazowa przed ':' wariantu (np. `model` == `model:UD-IQ2_XXS`).
+        """
+        name = str(name or '').strip()
+        if not name:
+            return False
+        for item in names or ():
+            item_name = str(item or '').strip()
+            if not item_name:
+                continue
+            if item_name == name:
+                return True
+            if item_name.split(':', 1)[0] == name:
+                return True
+        return False
         
     def GetModelInfo(self):
         """Metadane modelu z cache'em (#51): odpytujemy /api/show raz per model.
