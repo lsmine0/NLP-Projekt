@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import handlers.ContextHandle as Contx
 from core import Logger
 from core import Attachments
 from core.Attachments import Attachment, AttachmentError, AttachmentStore
@@ -30,6 +31,7 @@ from core.RuntimeConfig import RuntimeConfig
 from core.Interactions import InteractionBroker
 from core.AuditLog import AuditLog
 from core.ToolPolicy import DEFAULT_RISK_POLICIES, RISK_LABELS, normalize_policy
+from core.ModelProvider import get_model_names
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
@@ -305,21 +307,53 @@ def warmup_model(request: Request = None) -> None:
     state = _state(request)
     if state.runtime is None:
         return
+    warmup_state = getattr(state, 'warmup_state', None)
+    if warmup_state is None:
+        warmup_state = {'loading': False, 'model': ''}
+        try:
+            state.warmup_state = warmup_state
+        except Exception:
+            pass
+
+    def _mark(loading, model=''):
+        try:
+            warmup_state['loading'] = loading
+            if model:
+                warmup_state['model'] = model
+        except Exception:
+            pass
+
+    _mark(True)
     try:
         handler = state.runtime.provider
-        names = [m.id for m in handler.GetModels()]
         configuration = model_configuration(state)
         target = (
             state.runtime.config.model
             if not configuration['model_editable']
             else ''
-        ) or state.settings_store.get()['ollama_model'] or (names[0] if names else '')
+        ) or state.settings_store.get().get('ollama_model', '')
+        if not target:
+            names = get_model_names(handler.GetModels())
+            target = names[0] if names else ''
         if target and handler.SetModel(target):
+            _apply_reasoning(
+                handler,
+                str(state.settings_store.get().get('reasoning', '') or ''),
+            )
+            _mark(True, target)
             warmup = getattr(handler, 'Warmup', None)
             if callable(warmup):
                 warmup()
-    except Exception:
-        Logger.printWarning('Warmup modelu nieudany.')
+        self_attempt = getattr(handler, 'InvalidateCapabilityCaches', None)
+        if callable(self_attempt):
+            try:
+                self_attempt()
+            except Exception:
+                pass
+        _mark(False)
+    except Exception as exc:
+        Logger.printWarning(f'Warmup modelu nieudany ({type(exc).__name__}).')
+        _mark(False)
 
 
 def get_agent(chat_id: str, request: Request = None) -> AgentBase:
@@ -341,13 +375,13 @@ def get_agent(chat_id: str, request: Request = None) -> AgentBase:
             )
             if not model:
                 try:
-                    models = handler.GetModels()
+                    names = get_model_names(handler.GetModels())
                 except Exception as exc:
                     Logger.printWarning(
                         f'Nie można pobrać listy modeli ({type(exc).__name__}).'
                     )
                     raise RuntimeError('Provider modelu jest niedostępny.') from exc
-                model = models[0].id if models else ''
+                model = names[0] if names else ''
             if not model:
                 raise RuntimeError('Serwer nie udostępnia żadnego modelu.')
             try:
@@ -359,6 +393,10 @@ def get_agent(chat_id: str, request: Request = None) -> AgentBase:
                 raise RuntimeError('Provider modelu jest niedostępny.') from exc
             if not selected:
                 raise RuntimeError('Skonfigurowany model nie jest dostępny na serwerze.')
+            _apply_reasoning(
+                handler,
+                str(settings_store.get().get('reasoning', '') or ''),
+            )
         # #51: spina store z sesją agenta (per czat) - ID -> data URL przy wysyłce,
         # nigdy ścieżka z dysku. Agenci-atrapy bez bindera pracują jak dotychczas.
         binder = getattr(agent, "bind_attachments", None)
@@ -473,6 +511,24 @@ def put_settings(changes: dict, request: Request = None):
             return error("Limit tokenów odpowiedzi musi być liczbą 0..131072.")
         changes = dict(changes, max_response_tokens=tokens)
 
+    if "max_tool_calls" in changes:
+        try:
+            calls = int(changes["max_tool_calls"])
+        except (TypeError, ValueError):
+            return error("Limit wywołań narzędzi musi być liczbą całkowitą.")
+        if isinstance(changes["max_tool_calls"], bool) or not 1 <= calls <= 1000:
+            return error("Limit wywołań narzędzi musi być liczbą 1..1000.")
+        changes = dict(changes, max_tool_calls=calls)
+
+    if "tool_char_limit" in changes:
+        try:
+            chars = int(changes["tool_char_limit"])
+        except (TypeError, ValueError):
+            return error("Limit znaków wyników narzędzi musi być liczbą całkowitą.")
+        if isinstance(changes["tool_char_limit"], bool) or not 500 <= chars <= 100000:
+            return error("Limit znaków wyników narzędzi musi być liczbą 500..100000.")
+        changes = dict(changes, tool_char_limit=chars)
+
     for key, label in (
         ("response_timeout", "Timeout odpowiedzi"),
         ("stream_idle_timeout", "Timeout ciszy strumienia"),
@@ -517,6 +573,15 @@ def put_settings(changes: dict, request: Request = None):
                 resolved_directories.append(text)
         changes = dict(changes, allowed_directories=resolved_directories)
 
+    if "reasoning" in changes:
+        val = changes["reasoning"]
+        if not isinstance(val, str):
+            return error("Rozumowanie musi być tekstem (np. 'low', 'medium', 'high').")
+        val = val.strip()
+        if len(val) > 64:
+            return error("Rozumowanie jest za długie.")
+        changes = dict(changes, reasoning=val)
+
     if "outside_read_policy" in changes:
         if os.environ.get("NLP_OUTSIDE_READ_POLICY"):
             return error(
@@ -545,7 +610,7 @@ def put_settings(changes: dict, request: Request = None):
         # Model może nie być obecny na liście serwera (np. serwer zwraca variant
         # `model:UD-IQ2_XXS`) — promujemy wpis, a nie odrzucamy.
         try:
-            names = [model.id for model in provider.GetModels()]
+            names = get_model_names(provider.GetModels())
         except Exception as exc:
             Logger.printWarning(
                 f'Nie można pobrać listy modeli ({type(exc).__name__}) - zapisuję mimo wszystko.'
@@ -582,6 +647,9 @@ def put_settings(changes: dict, request: Request = None):
                 "response_timeout",
                 "stream_idle_timeout",
                 "tool_timeout",
+                "max_tool_calls",
+                "tool_char_limit",
+                "reasoning",
             )
         )
     ):
@@ -601,6 +669,23 @@ def put_settings(changes: dict, request: Request = None):
                 )
             except Exception as exc:
                 Logger.printWarning(f"Nie udało się odświeżyć providera po zmianie ustawień: {exc}")
+        # Warmup startuje synchronicznie - oznaczmy 'w ładowaniu' PRZED
+        # wyrazeniem wątku, żeby GUI nie musiało czekać na przyjazd wątku.
+        warmup_state = getattr(state, 'warmup_state', None)
+        if warmup_state is None:
+            warmup_state = {'loading': False, 'model': ''}
+            try:
+                state.warmup_state = warmup_state
+            except Exception:
+                pass
+        try:
+            warmup_state['loading'] = True
+            warmup_state['model'] = (
+                str(changes.get('ollama_model', '') or changes.get('ollama_endpoint', '') or '')
+                if (model_changed or endpoint_changed) else ''
+            )
+        except Exception:
+            pass
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
     return public_settings(settings, request)
@@ -772,13 +857,68 @@ def post_setup_model_cancel(request: Request = None):
     return {"cancelled": service.cancel_install()}
 
 
+def _capability_map(handler, method, label, names, preferred=None):
+    getter = getattr(handler, method, None) if handler is not None else None
+    if not callable(getter):
+        return {}
+    try:
+        value = getter(names, preferred) if preferred is not None else getter(names)
+    except TypeError:
+        value = getter(names)
+    except Exception as exc:
+        Logger.printWarning(
+            f'Nie można ustalić {label} dla modeli ({type(exc).__name__}).'
+        )
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _reasoning_levels(handler) -> list:
+    """Poziomy rozumowania obsługiwane przez bieżący model (lista poziomów)."""
+    getter = getattr(handler, "GetThinking", None) if handler is not None else None
+    if not callable(getter):
+        return []
+    try:
+        info = getter()
+    except Exception:
+        return []
+    values: list[str] = []
+    supported = False
+    if isinstance(info, dict):
+        raw = info.get("values")
+        if isinstance(raw, (list, tuple)):
+            values = [str(v) for v in raw if v is not None and str(v).strip()]
+        if "supported" in info:
+            supported = bool(info.get("supported"))
+        else:
+            enabled = info.get("enabled")
+            supported = bool(enabled) if enabled is not None else False
+    if values:
+        return values
+    # Model supports thinking but does not list levels - give a sensible ladder.
+    if supported:
+        return ["low", "medium", "high"]
+    return []
+
+
+def _apply_reasoning(handler, reasoning: str) -> None:
+    """Aplikuje wybrany poziom rozumowania na handlerze (gdy go obsługuje)."""
+    setter = getattr(handler, "SetThinking", None) if handler is not None else None
+    if not callable(setter):
+        return
+    try:
+        setter(str(reasoning or "").strip() or None)
+    except Exception as exc:
+        Logger.printWarning(f"Nie można ustawić rozumowania ({type(exc).__name__}).")
+
+
 @router.get("/api/models")
 def get_models(request: Request = None):
     state = _state(request)
     settings_store = state.settings_store
     try:
         handler = state.runtime.provider
-        names = [m.id for m in handler.GetModels()]
+        names = get_model_names(handler.GetModels())
     except Exception:
         return error('Provider modelu jest niedostępny.', 502)
     locked_model = (
@@ -790,11 +930,102 @@ def get_models(request: Request = None):
     if not configured and state.runtime is not None:
         cfg = getattr(state.runtime, 'config', None)
         configured = cfg.model if cfg is not None else ''
+    current = configured or (names[0] if names else '')
+    vision_map = {}
+    thinking_map = {}
+    tools_map = {}
+    # Zapisane metadane - każdemu modelowi przypisujemy ostatnie znane
+    # fakty; po odświeżeniu załadowanego modelu aktualizujemy tylko jego
+    # entry, reszta trwa jak wypadło. Nie kasujemy niczego - tylko aktualizujemy.
+    stored_raw = settings_store.get().get('model_capabilities') or {}
+    stored = (
+        {str(name): entry for name, entry in stored_raw.items() if isinstance(entry, dict)}
+        if isinstance(stored_raw, dict)
+        else {}
+    )
+
+    if names:
+        preferred = (
+            current
+            if current
+            and current in names
+            else getattr(handler, 'model', None) or ''
+        )
+        # Świeży probe tylko dla aktualnego modelu.
+        raw_vision = _capability_map(handler, 'GetVisionMap', 'vision', names, preferred=preferred)
+        raw_thinking = _capability_map(handler, 'GetThinkingMap', 'thinking', names, preferred=preferred)
+        raw_tools = _capability_map(handler, 'GetToolsMap', 'tools', names, preferred=preferred)
+        for name in names:
+            entry = stored.get(name, {})
+            # Świeży probe wygrywa; brak danych z proby - zapisana meta.
+            if raw_vision.get(name) is not None:
+                vision_map[name] = raw_vision[name]
+            elif entry.get('vision') is not None:
+                vision_map[name] = bool(entry['vision'])
+            if raw_thinking.get(name) is not None:
+                thinking_map[name] = raw_thinking[name]
+            elif entry.get('thinking') is not None:
+                thinking_map[name] = bool(entry['thinking'])
+            if raw_tools.get(name) is not None:
+                tools_map[name] = raw_tools[name]
+            elif entry.get('tools') is not None:
+                tools_map[name] = bool(entry['tools'])
+
+    # Zapisane metadane dla modeli niewidocznych na liście (np. inne nazwy
+    # serwera, custom nazwy) zostawiamy nienaruszone.
+    capability_map = {}
+    for name, entry in stored.items():
+        caps = {}
+        for key in ('vision', 'thinking', 'tools'):
+            if isinstance(entry.get(key), bool):
+                caps[key] = entry[key]
+        if caps:
+            capability_map[name] = caps
+    if names:
+        for name in names:
+            entry = {}
+            for key, cap in (
+                ('vision', vision_map.get(name)),
+                ('thinking', thinking_map.get(name)),
+                ('tools', tools_map.get(name)),
+            ):
+                if cap is not None:
+                    entry[key] = bool(cap)
+            if entry:
+                capable_type = capability_map.get(name, {})
+                # Merge: znany nowy wynik proby nadpisze starą wartość w zapisanym razie
+                merged = {**capable_type, **entry}
+                if merged:
+                    capability_map[name] = merged
+    # Zapis metadanych capability (vision/thinking/tools) do settings.json -
+    # GUI i ponowny start mogą je pokazywać bez re-probat.
+    try:
+        stored = settings_store.get().get('model_capabilities') or {}
+        if stored != capability_map:
+            settings_store.update({'model_capabilities': capability_map})
+    except Exception as exc:
+        Logger.printWarning(
+            f'Nie można zapisać metadanych capability do settings.json ({type(exc).__name__}).'
+        )
+
+    vision = vision_map.get(current) if current else None
     return {
         'models': names,
-        'current': configured or (names[0] if names else ''),
+        'current': current,
         'model_configuration': model_configuration(state),
+        'current_vision': vision,
+        'vision_by_model': vision_map,
+        'thinking_by_model': thinking_map,
+        'tools_by_model': tools_map,
+        'reasoning_levels': _reasoning_levels(handler),
     }
+
+
+@router.get("/api/warmup/status")
+def get_warmup_status(request: Request = None):
+    state = _state(request)
+    warmup_state = getattr(state, 'warmup_state', None) or {}
+    return {'loading': bool(warmup_state.get('loading')), 'model': warmup_state.get('model', '')}
 
 
 # Endpointy czatów i wiadomości
@@ -1031,6 +1262,33 @@ def chat(request: ChatRequest, http_request: Request = None):
 
     async def events():
         yield json.dumps({"type": "chat_id", "id": chat_id}) + "\n"
+
+        def _ctx_payload() -> dict | None:
+            # Incremental kontekst: suma tokenów historii (system + rozmowa),
+            # a nie tylko prompt ostatniego wywołania.
+            flow = getattr(agent, "flow", None)
+            if flow is None:
+                return None
+            total = int(getattr(flow, "num_ctx", 0) or 0)
+            if total <= 0:
+                return None
+            try:
+                hist = list(getattr(flow, "context", []) or [])
+                used = int(Contx.ContextHandle.HistoryTokens(hist)) if hist else 0
+            except Exception:
+                used = 0
+            if not used:
+                last = getattr(flow, "last_prompt_tokens", None)
+                if last:
+                    used = int(last)
+            if not used:
+                return None
+            return {"type": "ctx", "used": int(used), "total": int(total)}
+
+        initial_ctx = _ctx_payload()
+        if initial_ctx:
+            yield json.dumps(initial_ctx, ensure_ascii=False) + "\n"
+
         if append_user:
             store.append(chat_id, "user", message, attachments=[a.id for a in bound])
         reply: list[str] = []
@@ -1124,6 +1382,9 @@ def chat(request: ChatRequest, http_request: Request = None):
                     end_reason = end_reason or "error"
                     interrupted = True
                 yield json.dumps(event, ensure_ascii=False) + "\n"
+                _ctx_now = _ctx_payload()
+                if _ctx_now:
+                    yield json.dumps(_ctx_now, ensure_ascii=False) + "\n"
 
                 if http_request is not None:
                     try:
@@ -1133,6 +1394,14 @@ def chat(request: ChatRequest, http_request: Request = None):
                             break
                     except Exception:
                         pass
+
+            # Kontekst: po pracy agenta prześlij użycie kontekstu (używane / całkowite).
+            try:
+                final_ctx = _ctx_payload()
+                if final_ctx:
+                    yield json.dumps(final_ctx, ensure_ascii=False) + "\n"
+            except Exception:
+                pass
 
             if completed:
                 done_event = {"type": "done"}
@@ -1458,7 +1727,7 @@ def readiness(request: Request):
         components['agent'] = callable(state.agent_factory)
         try:
             provider = state.runtime.provider
-            names = [m.id for m in provider.GetModels()]
+            names = get_model_names(provider.GetModels())
             cfg = getattr(state.runtime, 'config', None)
             settings_model = state.settings_store.get().get('ollama_model', '') or ''
             if os.environ.get('NLP_MODEL') and cfg is not None and cfg.model:

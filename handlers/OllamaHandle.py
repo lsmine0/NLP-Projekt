@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Callable, Optional
-from openai import OpenAI
+from openai import Omit, OpenAI
 from handlers.ToolHandle import ToolHandle, short_tool_description
 import handlers.ContextHandle as Contx
 import requests
 from core import Logger
+from core.ModelProvider import get_model_names
 
 DEFAULT_NUM_CTX = 16384
 
@@ -16,7 +17,7 @@ class OllamaHandler:
     def __init__(
         self,
         base_url="http://127.0.0.1:11434/v1",
-        key="ollam",
+        key=None,
         reserve_tokens: int = 1024,
         auto_budget: bool = True,
         *,
@@ -29,15 +30,37 @@ class OllamaHandler:
         # na którym Ollama nie słucha, co dokłada ~2 s do każdego requestu.
         base_url = re.sub(r"^(\w+://)localhost(?=[:/]|$)", r"\g<1>127.0.0.1", base_url)
         self.base_url = base_url.rstrip("/").removesuffix("/v1") + "/v1"
-        self.client = OpenAI(
-            base_url=self.base_url,
-            api_key=key, timeout=request_timeout, max_retries=0
-        )
+        # "ollam" jest sentinelem "bez klucza" - kod z core używa go jako domyślnego
+        # placeholdera, nigdy jako realnego poświadczenia. Pusty/"ollam" -> kluczless:
+        # SDK nie pozwala zbudować klienta bez api_key ("Missing credentials"), choć
+        # endpoint nie wymaga poświadczeń. Budujemy go bez wymagań poświadczeń.
+        raw_key = key.strip() if isinstance(key, str) else ""
+        if raw_key and raw_key != "ollam":
+            self.client = OpenAI(
+                base_url=self.base_url,
+                api_key=raw_key, timeout=request_timeout, max_retries=0
+            )
+            # Kluczless: SDK zwraca TypeError ("Could not resolve authentication
+            # method"), dopóki Authorization nie jest jawnie pominięte, więc
+            # per-request wysyłamy Omit().
+            self._extra_headers = None
+        else:
+            self.client = OpenAI(
+                base_url=self.base_url,
+                api_key="", timeout=request_timeout, max_retries=0,
+                _enforce_credentials=False
+            )
+            self._extra_headers = {"Authorization": Omit()}
         self.request_timeout = request_timeout
         self.model = None
         self.thinking = None
         # #51: jedna probe /api/show per model (capabilities + num_ctx), kasowana w SetModel.
         self._model_info_cache: dict[str, Any] = {}
+        self._thinking_map_cache: dict[str, Any] = {}
+        self._tools_map_cache: dict[str, Any] = {}
+        # Trwały cache mapy vision per model (per provider, not cleared on SetModel):
+        # GUI nie re-probuje /api/show dla każdej pozycji w liście przy każdym /api/models.
+        self._vision_map_cache: dict[str, Any] = {}
         self.ToolsHandle = tool_handle
         self.reserve_tokens = max(256, int(reserve_tokens))
         self.auto_budget = bool(auto_budget)
@@ -47,7 +70,7 @@ class OllamaHandler:
 
     def GetModels(self):
         Logger.printInfo("Getting model list.")
-        return self.client.models.list()
+        return self.client.models.list(extra_headers=self._extra_headers)
 
     def SetModel(self, ModelName):
         """Ustawia nazwę modelu na providerze.
@@ -62,7 +85,7 @@ class OllamaHandler:
         if not name:
             return False
         try:
-            names = [model.id for model in self.GetModels()]
+            names = get_model_names(self.GetModels())
         except Exception as exc:
             Logger.printWarning(
                 f"Nie można potwierdzić modelu {name!r} podczas SetModel "
@@ -112,14 +135,56 @@ class OllamaHandler:
         cached = self._model_info_cache.get(self.model)
         if cached is not None:
             return cached
-        info = self._FetchModelInfo()
+        info = self._FetchModelInfo(self.model)
         if not isinstance(info, dict):
             info = {}
         self._model_info_cache[self.model] = info
         return info
 
-    def _FetchModelInfo(self):
-            
+    @staticmethod
+    def _base_name(name):
+        return str(name or '').strip().split(':', 1)[0]
+
+    _REASONING_LEVEL_DISABLED = ("none", "off", "disabled", "false", "null")
+
+    @staticmethod
+    def _effort_map_from_chat_template(template: Any) -> dict:
+        """Parse the effort_map from a chat template into {name: numeric_value}."""
+        if not isinstance(template, str):
+            return {}
+        match = re.search(r'effort_map\s*=\s*\{([^}]*)\}', template, re.DOTALL)
+        if not match:
+            return {}
+        values: dict = {}
+        for key, num in re.findall(r'"([^"]+)"\s*:\s*([0-9.]+)', match.group(1)):
+            name = key.strip().lower()
+            if not name or name in OllamaHandler._REASONING_LEVEL_DISABLED:
+                continue
+            try:
+                values[name] = float(num)
+            except ValueError:
+                continue
+        return values
+
+    def _props_matches_target(self, props, target) -> bool:
+        """Czy /props opisuje zaproszonego modelu (w.l.b.): props opisują TYLKO
+        aktualnie załadowany model (llama-server bez /api/show)."""
+        if not isinstance(props, dict):
+            return False
+        for key in ("model_alias", "model_path"):
+            value = props.get(key)
+            if isinstance(value, str) and value.strip():
+                if value.strip() == target:
+                    return True
+                if self._base_name(value) == self._base_name(target):
+                    return True
+        return False
+
+    def _FetchModelInfo(self, model_name=None):
+        name = str(model_name or self.model or "").strip()
+        if not name:
+            return {}
+
         native_url = self.base_url.removesuffix("/v1")
         headers = {}
         if hasattr(self.client, "api_key") and self.client.api_key:
@@ -129,7 +194,7 @@ class OllamaHandler:
         try:
             response = requests.post(
                 f"{native_url}/api/show",
-                json={"model": self.model},
+                json={"model": name},
                 headers=headers,
                 timeout=min(3.0, self.request_timeout),
             )
@@ -145,16 +210,38 @@ class OllamaHandler:
             )
             response.raise_for_status()
             props = response.json()
-            
+
+            # /props opisują TYLKO załadowany model - dla innych modeli dane
+            # nie są wiarygodne; nie podajemy ich jako informacji o target.
+            if not self._props_matches_target(props, name):
+                Logger.printInfo(
+                    f"/props nie opisują modelu {name!r} (opisuje tylko załadowany model) - brak metadanych."
+                )
+                return {}
+
             # Extract context window from llama.cpp /props layout (e.g., n_ctx)
             n_ctx = props.get("default_generation_settings", {}).get("n_ctx") or props.get("n_ctx", DEFAULT_NUM_CTX)
-            
+
             Logger.printInfo(f"Successfully retrieved model properties via GET /props (n_ctx={n_ctx}).")
-            return {
+            modalities = props.get("modalities") if isinstance(props, dict) else None
+            caps = props.get("chat_template_caps") if isinstance(props, dict) else None
+            info = {
                 "parameters": {
                     "num_ctx": n_ctx
                 }
             }
+            if isinstance(modalities, dict):
+                info["modalities"] = modalities
+            if isinstance(caps, dict):
+                info["chat_template_caps"] = caps
+            # chat_template содержит effort_map - ekstrahujemy pełną listę
+            # poziomów rozumowania po umyśleniu rządu najlepiej; według niej
+            # decydujemy, które opcje wyrenderuje strona (minimal/pobyt/xhigh/max).
+            effort_map = self._effort_map_from_chat_template(props.get("chat_template"))
+            if effort_map:
+                levels = [name for name, _ in sorted(effort_map.items(), key=lambda kv: kv[1])]
+                info["thinking"] = {"supported": True, "values": levels}
+            return info
         except Exception as exc:
             Logger.printWarning(f"GET /props fallback failed, using default context: {exc}")
             return {}
@@ -185,6 +272,31 @@ class OllamaHandler:
 
         self.thinking = level
 
+    @staticmethod
+    def _vision_from_info(info) -> Optional[bool]:
+        """True/False/None z payloadu /api/show (lub linii /props)."""
+        if not isinstance(info, dict):
+            return None
+        capabilities = info.get("capabilities")
+        if isinstance(capabilities, (list, tuple)) and capabilities:
+            for capability in capabilities:
+                text = str(capability).lower()
+                if "vision" in text or "image" in text:
+                    return True
+            return False
+        # Brak capabilities: sprawdzamy modalities z /props (llama-server).
+        modalities = info.get("modalities")
+        if isinstance(modalities, dict) and "vision" in modalities:
+            return bool(modalities.get("vision"))
+        # Brak capabilities: szukamy hintów w model_info (projector/encoder wizualny).
+        model_info = info.get("model_info")
+        if isinstance(model_info, dict):
+            for key in model_info:
+                lowered = str(key).lower()
+                if "vision" in lowered or "image_encoder" in lowered or "mmproj" in lowered:
+                    return True
+        return None
+
     def supports_vision(self) -> Optional[bool]:
         """Czy model przyjmuje obrazki (vision): True/False albo None (nieustalable).
 
@@ -195,29 +307,173 @@ class OllamaHandler:
         """
         if not self.model:
             return None
-        info = self.GetModelInfo()
+        return self._vision_from_info(self.GetModelInfo())
+
+    def ProbeVision(self, model_name) -> Optional[bool]:
+        """Czy konkretny model przyjmuje obrazki: True/False albo None.
+
+        Non-mutating probe (nie ustawia self.model) - dla GUI bez trzymania
+        żadnego modelu jako aktywnego. Cache zgodny z cache'em GetModelInfo
+        (czyszczony w SetModel); probe bez SetModel nie wymaga aktywnego modelu.
+        """
+        target = str(model_name or "").strip()
+        if not target:
+            return None
+        return self._vision_from_info(self.get_info_cache(target))
+
+    def GetVisionMap(self, model_names, preferred=None) -> dict:
+        """Vision per model name: {name: True/False/None}. Never raises.
+
+        Only the preferred (current/loaded) model is probed; the rest is None
+        without hitting the server for every unloaded model.
+        """
+        out: dict[str, Any] = {}
+        target = str(preferred or self.model or '').strip()
+        for name in list(model_names or []):
+            target_name = str(name or '').strip()
+            if not target_name:
+                continue
+            if target_name != target:
+                out[target_name] = None
+                continue
+            if target_name in self._vision_map_cache:
+                out[target_name] = self._vision_map_cache[target_name]
+                continue
+            try:
+                value = self.ProbeVision(target_name)
+            except Exception:
+                value = None
+            self._vision_map_cache[target_name] = value
+            out[target_name] = value
+        return out
+
+    def InvalidateVisionMap(self):
+        self._vision_map_cache.clear()
+
+    def InvalidateCapabilityCaches(self):
+        """Czyscimy wszystkie cache'y capability (vision/thinking/tools)
+        oraz cache'y metadanych modelu - dane staja przestarzałe."""
+        self._vision_map_cache.clear()
+        self._thinking_map_cache.clear()
+        self._tools_map_cache.clear()
+        self._model_info_cache.clear()
+
+    @staticmethod
+    def _tools_from_info(info) -> Optional[bool]:
         if not isinstance(info, dict):
             return None
         capabilities = info.get("capabilities")
         if isinstance(capabilities, (list, tuple)) and capabilities:
-            for capability in capabilities:
-                text = str(capability).lower()
-                if "vision" in text or "image" in text:
-                    return True
-            return False
-        # Brak capabilities: szukamy hintów w model_info (projector/encoder wizualny).
-        model_info = info.get("model_info")
-        if isinstance(model_info, dict):
-            for key in model_info:
-                lowered = str(key).lower()
-                if "vision" in lowered or "image_encoder" in lowered or "mmproj" in lowered:
-                    return True
+            capabilities_lower = [str(capability).lower() for capability in capabilities]
+            return any("tool" in cap for cap in capabilities_lower)
+        caps = info.get("chat_template_caps")
+        if isinstance(caps, dict):
+            if "supports_tool_calls" in caps:
+                return bool(caps.get("supports_tool_calls"))
+            return bool(caps.get("supports_tools"))
+        if info.get("supports_tool_calls") is not None:
+            return bool(info.get("supports_tool_calls"))
         return None
+
+    def supports_tools(self) -> Optional[bool]:
+        if not self.model:
+            return None
+        return self._tools_from_info(self.GetModelInfo())
+
+    def GetToolsMap(self, model_names, preferred=None) -> dict:
+        out: dict[str, Any] = {}
+        target = str(preferred or self.model or '').strip()
+        for name in list(model_names or []):
+            target_name = str(name or '').strip()
+            if not target_name:
+                continue
+            if target_name != target:
+                out[target_name] = None
+                continue
+            if target_name in self._tools_map_cache:
+                out[target_name] = self._tools_map_cache[target_name]
+                continue
+            try:
+                value = self._tools_from_info(self.get_info_cache(target_name))
+            except Exception:
+                value = None
+            self._tools_map_cache[target_name] = value
+            out[target_name] = value
+        return out
+
+    @staticmethod
+    def _thinking_from_info(info) -> Optional[bool]:
+        """True/False/None z payloadu /api/show lub linii /props."""
+        if not isinstance(info, dict):
+            return None
+        capabilities = info.get("capabilities")
+        if isinstance(capabilities, (list, tuple)) and capabilities:
+            supported = any("think" in str(capability).lower() for capability in capabilities)
+            return supported
+        thinking = info.get("thinking")
+        if isinstance(thinking, dict):
+            if "supported" in thinking:
+                return bool(thinking.get("supported"))
+            if isinstance(thinking.get("values"), (list, tuple)):
+                return True
+            if thinking.get("enabled") is not None:
+                return bool(thinking.get("enabled"))
+            return None
+        if isinstance(thinking, bool):
+            return bool(thinking)
+        if isinstance(thinking, str) and thinking.strip().lower() not in ("", "none", "off", "disabled", "false"):
+            return True
+        caps = info.get("chat_template_caps")
+        if isinstance(caps, dict):
+            return bool(caps.get("supports_reasoning_effort"))
+        reasoning_format = info.get("reasoning_format")
+        if isinstance(reasoning_format, str) and reasoning_format.strip().lower() not in ("", "none"):
+            return True
+        return None
+
+    def supports_thinking(self) -> Optional[bool]:
+        if not self.model:
+            return None
+        return self._thinking_from_info(self.GetModelInfo())
+
+    def get_info_cache(self, target: str):
+        cached = self._model_info_cache.get(target)
+        if cached is not None:
+            return cached
+        info = self._FetchModelInfo(target)
+        cached = info if isinstance(info, dict) else {}
+        self._model_info_cache[target] = cached
+        return cached
+
+    def GetThinkingMap(self, model_names, preferred=None) -> dict:
+        """Thinking per model name: {name: True/False/None}. Never raises.
+
+        Only the preferred (current/loaded) model is probed; the rest is None.
+        """
+        out: dict[str, Any] = {}
+        target = str(preferred or self.model or '').strip()
+        for name in list(model_names or []):
+            target_name = str(name or '').strip()
+            if not target_name:
+                continue
+            if target_name != target:
+                out[target_name] = None
+                continue
+            if target_name in self._thinking_map_cache:
+                out[target_name] = self._thinking_map_cache[target_name]
+                continue
+            try:
+                value = self._thinking_from_info(self.get_info_cache(target_name))
+            except Exception:
+                value = None
+            self._thinking_map_cache[target_name] = value
+            out[target_name] = value
+        return out
 
     def GetVision(self) -> bool:
         """Stary kontrakt bool: True tylko gdy vision byl potwierdzony."""
-        return self.supports_vision() is True          
-  
+        return self.supports_vision() is True
+
     def GetNumCtx(self) -> int:
         if not self.model:
             Logger.printWarning("No model selected - default num_ctx used.")
@@ -272,7 +528,11 @@ class OllamaHandler:
         return None
 
     def Warmup(self) -> bool:
-        """Ładuje model do pamięci (tylko Ollama), żeby pierwsze zapytanie nie płaciło za zimny start."""
+        """Ładuje model do pamięci, żeby pierwsze zapytanie nie płaciło za zimny start.
+
+        Własny Ollama: puste POST /api/generate. Inne serwery (llama-server) bez /api/generate:
+        puste żądanie chat completion (mini) - samo wysłanie do serwera powoduje wczytanie modela.
+        """
         if not self.model:
             return False
         try:
@@ -284,8 +544,19 @@ class OllamaHandler:
             Logger.printInfo(f"Model {self.model} warmed up.")
             return True
         except Exception as exc:
-            Logger.printWarning(f"Warmup pominięty (serwer bez /api/generate?): {exc}")
-            return False
+            try:
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=[{"role": "user", "content": "."}],
+                    max_tokens=1,
+                    stream=False,
+                    extra_headers=self._extra_headers,
+                )
+                Logger.printInfo(f"Model {self.model} warmed up via chat completion.")
+                return True
+            except Exception as exc2:
+                Logger.printWarning(f"Warmup pominięty (serwer bez /api/generate?): {exc}; fallback nieudany: {type(exc2).__name__}")
+                return False
 
     @staticmethod
     def _ShortDescription(value: Any, limit: int = 60) -> str:
@@ -479,6 +750,7 @@ class OllamaHandler:
             messages=messages,
             stream=False,
             extra_body=extra_body,
+            extra_headers=self._extra_headers,
             **kwargs,
         )
 
@@ -487,6 +759,7 @@ class OllamaHandler:
             model=self.model,
             messages=messages,
             stream=False,
+            extra_headers=self._extra_headers,
             **kwargs,
         )
 
@@ -501,5 +774,6 @@ class OllamaHandler:
             messages=messages,
             stream=True,
             extra_body=extra_body,
+            extra_headers=self._extra_headers,
             **kwargs,
         )

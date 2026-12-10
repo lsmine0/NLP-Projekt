@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlsplit
 
 from core import Logger
+from core.ModelProvider import get_model_names
 from core.AgentAdapter import AgentBase
 
 if TYPE_CHECKING:
@@ -567,7 +568,7 @@ def _ensure_cli_provider_ready(
 
         endpoint = getattr(runtime.provider, "base_url", None) or runtime.settings.get("ollama_endpoint", "")
         try:
-            names = [m.id for m in runtime.provider.GetModels()]
+            names = get_model_names(runtime.provider.GetModels())
         except Exception:
             msg = (
                 f"Brak połączenia z serwerem modeli ({endpoint}). "
@@ -735,7 +736,7 @@ def _handle_cli_models(
 
     entries: list[dict[str, str]] = []
     try:
-        provider_models = [m.id for m in runtime.provider.GetModels()]
+        provider_models = get_model_names(runtime.provider.GetModels())
     except Exception:
         provider_models = []
 

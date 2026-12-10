@@ -42,7 +42,7 @@ from core.ChatStore import ChatStore, SettingsStore
 from handlers.ToolHandle import ToolHandle
 from tools.ToolBuilder import build_tools
 from core.RuntimeConfig import RuntimeConfig
-from core.ModelProvider import ModelProvider, create_provider
+from core.ModelProvider import ModelProvider, create_provider, get_model_names
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
@@ -345,7 +345,7 @@ def build_provider(
     handler = create_provider(config, tool_handle)
 
     try:
-        models = [m.id for m in handler.GetModels()]
+        models = get_model_names(handler.GetModels())
     except Exception as exc:
         msg = "Brak połączenia z serwerem modeli."
         if require_connection:
@@ -443,7 +443,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
                                config_path=args.mcp_config, enabled=not args.no_mcp)
         if args.cli or args.benchmark:
             try:
-                names = [m.id for m in provider.GetModels()]
+                names = get_model_names(provider.GetModels())
             except Exception as exc:
                 msg = (
                     f"Brak połączenia z serwerem modeli ({config.endpoint}). "

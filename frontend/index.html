@@ -118,6 +118,11 @@
         html.icons-offline .ph-caret-down::before { content: "▾"; }
         html.icons-offline .ph-wrench::before { content: "🔧"; }
         html.icons-offline .ph-plugs::before { content: "🔌"; }
+        html.icons-offline .ph-eye::before { content: "👁"; }
+        html.icons-offline .ph-eye-slash::before { content: "🚫👁"; }
+        html.icons-offline .ph-warning-circle::before { content: "⚠"; }
+        html.icons-offline .ph-check-circle::before { content: "✓"; }
+        html.icons-offline .ph-info::before { content: "ⓘ"; }
         html.icons-offline .ph-globe::before { content: "🌐"; }
         html.icons-offline .ph-check::before { content: "✓"; }
         html.icons-offline .ph-x::before { content: "✕"; }
@@ -258,6 +263,78 @@
             box-shadow: var(--shadow-lg);
         }
         .export-dropdown[hidden] { display: none; }
+
+        .top-right-float {
+            position: fixed; top: 72px; right: 22px; z-index: 40;
+            display: flex; gap: 8px; align-items: center;
+        }
+        .top-right-float[hidden] { display: none; }
+        .ctx-meter {
+            position: fixed; top: 72px; right: 22px; z-index: 40;
+            display: inline-flex; align-items: center; gap: 8px;
+            padding: 7px 12px; border-radius: 9px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-surface); color: var(--text-secondary);
+            font-size: 12px; font-weight: 600; letter-spacing: 0.2px;
+            box-shadow: var(--shadow-sm);
+            font-variant-numeric: tabular-nums;
+            transition: opacity 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+        }
+        .ctx-meter[hidden] { display: none; }
+        .ctx-meter .ctx-ring { position: relative; width: 20px; height: 20px; }
+        .ctx-meter .ctx-ring svg { display: block; transform: rotate(-90deg); }
+        .ctx-meter .ctx-ring .track { stroke: var(--border-color); }
+        .ctx-meter .ctx-ring .fill { transition: stroke-dashoffset 0.5s ease, stroke 0.3s ease; }
+        .ctx-meter.ok .ctx-ring .fill { stroke: #3e8254; }
+        .ctx-meter.warn .ctx-ring .fill { stroke: #d99a2b; }
+        .ctx-meter.danger .ctx-ring .fill { stroke: #c94f4f; }
+        .ctx-meter.warn { border-color: rgba(217, 154, 43, 0.45); }
+        .ctx-meter.danger { border-color: rgba(217, 90, 90, 0.5); }
+        .ctx-meter.ok { border-color: rgba(53, 138, 78, 0.35); }
+        .ctx-meter.warn .ctx-text { color: #b07a1d; }
+        .ctx-meter.danger .ctx-text { color: #c94f4f; }
+        .ctx-meter.ok .ctx-text { color: #3e8254; }
+        .float-btn {
+            display: inline-flex; align-items: center; gap: 7px;
+            padding: 9px 13px; border-radius: 9px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-surface);
+            color: var(--text-secondary);
+            font-size: 12px; font-weight: 600;
+            cursor: pointer; box-shadow: var(--shadow-sm);
+            transition: background 0.12s ease, opacity 0.12s ease;
+        }
+        .float-btn:hover:not(:disabled) { background: var(--bg-hover); }
+        .float-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .float-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; box-shadow: var(--shadow-sm); }
+        .float-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+        .float-btn .ph { font-size: 16px; }
+        .float-btn .float-spin { animation: float-spin 0.8s linear infinite; }
+        .toast .float-spin { animation: float-spin 0.8s linear infinite; }
+        @keyframes float-spin { to { transform: rotate(360deg); } }
+
+        .toast-container {
+            position: fixed; right: 18px; bottom: 18px; z-index: 80;
+            display: flex; flex-direction: column; gap: 8px;
+            max-width: min(400px, calc(100vw - 36px));
+        }
+        .toast {
+            display: flex; gap: 9px; align-items: flex-start;
+            padding: 12px 14px; border-radius: 11px; border: 1px solid var(--border-color);
+            background: var(--bg-surface); color: var(--text-primary);
+            box-shadow: var(--shadow-sm); font-size: 13px; line-height: 1.4;
+            animation: toast-in 0.2s ease-out;
+        }
+        .toast.success { border-color: rgba(53, 138, 78, 0.45); }
+        .toast.success .toast-icon { color: #3e8254; }
+        .toast.error { border-color: rgba(217, 90, 90, 0.45); }
+        .toast.error .toast-icon { color: #c94f4f; }
+        .toast.info .toast-icon { color: var(--accent); }
+        .toast.toast-out { animation: toast-out 0.18s ease-in forwards; }
+        @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes toast-out { to { opacity: 0; transform: translateY(8px); } }
+        .toast-icon { flex: 0 0 auto; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+        .toast-message { flex: 1 1 auto; min-width: 0; }
         .export-option {
             width: 100%;
             text-align: left;
@@ -728,6 +805,107 @@
             min-height: 26px;
             font-size: 12px;
         }
+        .footer-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+        .composer-reasoning {
+            display: flex; align-items: center; gap: 9px;
+            flex: 0 0 auto;
+            padding-left: 10px; border-left: 1px solid var(--border-color);
+        }
+        .composer-reasoning[hidden] { display: none; }
+        .composer-reasoning .reasoning-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+        .composer-reasoning .reasoning-value {
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 96px;
+            min-width: 96px;
+            max-width: 96px;
+            height: 22px;
+            font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
+            color: var(--text-primary);
+            background: var(--bg-main);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 0 6px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 0 0 auto;
+            user-select: none;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .effort-bar {
+            position: relative; width: 132px; height: 26px; flex: 0 0 auto; cursor: pointer;
+            --fill: 0%;
+            transition: opacity 0.2s ease;
+        }
+        .effort-bar .effort-track {
+            position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+            height: 14px; border-radius: 8px; overflow: hidden;
+            background: var(--bg-subtle); border: 1px solid var(--border-color);
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.20);
+        }
+        .effort-bar .effort-fill {
+            position: absolute; left: 0; top: 0; bottom: 0; width: var(--fill);
+            background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, var(--accent-hover)) 0%, var(--accent) 100%);
+            border-radius: 0 8px 8px 0;
+            transition: width 0.18s ease;
+            overflow: hidden;
+        }
+        .effort-bar .effort-fill-highlight {
+            position: absolute; top: 0; bottom: 0; width: 45%; left: -50%;
+            background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent) 38%, white) 50%, transparent 100%);
+            opacity: 0;
+        }
+        .effort-bar .effort-notches {
+            position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none;
+        }
+        .effort-bar .effort-notch {
+            position: absolute; top: 24%; bottom: 24%; width: 2px;
+            background: var(--bg-main); border-radius: 2px;
+            transform: translateX(-50%);
+            box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-main) 55%, transparent);
+        }
+        .effort-bar .effort-knob {
+            position: absolute; top: 50%; left: var(--fill); transform: translate(-50%, -50%);
+            width: 8px; height: 24px; border-radius: 4px;
+            background: var(--accent); border: 2px solid var(--bg-main);
+            box-shadow: 0 1px 5px rgba(0,0,0,0.40), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+            transition: left 0.18s ease;
+            pointer-events: none; z-index: 2;
+        }
+        .effort-bar[data-value="0"] .effort-knob { display: none; }
+        .effort-bar:hover .effort-knob { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 1px 5px rgba(0,0,0,0.40); }
+        .effort-bar input[type="range"] {
+            position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 3;
+            -webkit-appearance: none; appearance: none; margin: 0;
+        }
+        .effort-bar input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 9px; }
+        .effort-bar input[type="range"]:disabled { cursor: not-allowed; }
+        .composer-reasoning.effort-disabled .effort-bar { opacity: 0.4; }
+        .composer-reasoning.is-full .effort-bar .effort-fill {
+            box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 38%, transparent);
+            animation: effort-fill-pulse 1.4s ease-in-out infinite;
+        }
+        .composer-reasoning.is-full .effort-bar .effort-fill-highlight {
+            opacity: 1;
+            animation: effort-wave-sweep 1.5s linear infinite;
+        }
+        .composer-reasoning.is-full .effort-bar .effort-knob { animation: effort-knob-pulse 1.5s ease-in-out infinite; }
+        @keyframes effort-wave-sweep { 0% { left: -50%; } 100% { left: 100%; } }
+        @keyframes effort-fill-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.78; } }
+        @keyframes effort-knob-pulse { 0%, 100% { box-shadow: 0 1px 5px rgba(0,0,0,0.40), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); } 50% { box-shadow: 0 1px 5px rgba(0,0,0,0.40), 0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent); } }
+        @keyframes reasoning-value-pulse {
+            0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+            50% { box-shadow: 0 0 14px 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+        }
+        .composer-reasoning.is-full .reasoning-label { color: var(--accent); }
+        .composer-reasoning.is-full .reasoning-value {
+            border-color: var(--accent);
+            animation: reasoning-value-pulse 1.6s ease-in-out infinite;
+        }
+
         .footer-left {
             display: flex;
             align-items: center;
@@ -745,19 +923,12 @@
             color: var(--text-muted);
             white-space: nowrap;
         }
-        .connection select {
-            background: transparent;
-            border: 0;
-            outline: 0;
-            color: inherit;
-            font-size: 12px;
-            cursor: pointer;
-            padding-right: 4px;
-        }
-        .connection select option {
-            background: var(--bg-surface);
-            color: var(--text-primary);
-        }
+        .picker.quick { flex: 0 1 auto; min-width: 150px; max-width: 320px; }
+        .picker.quick .picker-btn { background: transparent; border: 0; box-shadow: none; color: inherit; height: 30px; font-size: 12.5px; font-weight: 500; padding: 0 6px 0 2px; border-radius: 7px; }
+        .picker.quick .picker-btn:hover:not(:disabled) { background: var(--bg-hover); }
+        .picker.quick .picker-list { right: 0; left: auto; top: auto; bottom: calc(100% + 4px); min-width: 250px; max-height: 280px; }
+        .picker.quick .picker-caret { font-size: 13px; }
+        .picker.quick .picker-icons { font-size: 11px; }
         .status-dot {
             width: 8px;
             height: 8px;
@@ -803,7 +974,7 @@
         #settings h3 { margin: 22px 0 8px; font-size: 13px; color: var(--text-secondary); }
         #settings p { color: var(--text-muted); margin-top: 0; }
         #settings .field { display: block; margin: 10px 0; }
-        #settings .field span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
+        #settings .field > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
         #settings input[type="text"], #settings input[type="password"], #settings input[type="number"], #settings select {
             width: 100%;
             padding: 8px 10px;
@@ -824,8 +995,26 @@
             font: inherit;
         }
         #settings .inline { display: flex; gap: 8px; align-items: center; }
-        .model-picker-row { display: flex; gap: 8px; align-items: center; }
-        .model-picker-row #model-select { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 8px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--bg-main); color: var(--text-primary); }
+        #settings .inline > input { flex: 1 1 auto; min-width: 0; width: auto; }
+        .model-picker-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .picker { position: relative; flex: 1 1 auto; min-width: 0; }
+        .picker-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; max-width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--bg-main); color: var(--text-primary); font-size: 13px; font-weight: 600; letter-spacing: 0.2px; cursor: pointer; text-align: left; transition: border-color 0.12s ease, background 0.12s ease; }
+        .picker-btn:hover:not(:disabled) { background: var(--bg-hover); }
+        .picker-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .picker-btn .picker-text { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .picker-name { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .picker-btn .picker-caret { flex: 0 0 auto; color: var(--text-muted); font-size: 15px; transition: transform 0.15s ease; }
+        .picker-btn[aria-expanded="true"] .picker-caret { transform: rotate(180deg); }
+        .picker-btn .picker-icons { display: inline-flex; gap: 10px; align-items: center; flex: 0 0 auto; color: var(--text-muted); font-size: 13px; }
+        .picker-list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; list-style: none; padding: 4px; margin: 0; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: var(--shadow-lg); max-height: 320px; overflow-y: auto; }
+        .picker-list[hidden] { display: none; }
+        .picker-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 10px; border: 0; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; font-size: 12.5px; line-height: 1.35; border-radius: 6px; transition: background 0.1s ease; }
+        .picker-item:hover, .picker-item:focus-visible { background: var(--bg-hover); outline: none; }
+        .picker-item.selected { background: rgba(88, 130, 190, 0.14); box-shadow: inset 0 0 0 1px rgba(88, 130, 190, 0.45); }
+        .picker-item .picker-item-name { display: block; flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+        .picker-item .picker-icons { display: inline-flex; gap: 10px; align-items: center; flex: 0 0 auto; color: var(--text-muted); font-size: 13px; }
+        .picker-item .picker-unknown { font-weight: 700; color: var(--text-muted); flex: 0 0 auto; }
+        .reasoning-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
         .model-custom-row { margin-top: 8px; }
         .model-custom-row #ollama-model { flex: 1 1 auto; width: 100%; min-width: 0; height: 40px; padding: 0 8px; }
         #model-picker-help { font-size: 12px; color: var(--text-secondary); margin-top: 6px; display: block; }
@@ -1208,7 +1397,12 @@
             <h3>Model</h3>
             <label class="field">
                 <span>Adres serwera</span>
-                <input id="ollama-endpoint" type="text" placeholder="http://127.0.0.1:11434/v1">
+                <div class="inline">
+                    <input id="ollama-endpoint" type="text" placeholder="http://127.0.0.1:11434/v1">
+                    <button class="secondary" id="api-check-button" type="button" title="Sprawdź połączenie z API">
+                        <i class="ph ph-plugs"></i> Sprawdź API
+                    </button>
+                </div>
             </label>
             <label class="field">
                 <span>Klucz API (opcjonalny, dla zewnętrznych serwerów - tylko w pamięci sesji)</span>
@@ -1224,12 +1418,18 @@
             <label class="field">
                 <span>Model</span>
                 <div class="model-picker-row">
-                    <select id="model-select" aria-label="Wybierz model z listy">
-                        <option value="__custom_model__">— Niestandardowa nazwa (wpisz) —</option>
-                    </select>
+                    <div class="picker" id="model-picker">
+                        <button class="picker-btn" id="model-picker-btn" type="button"
+                            aria-haspopup="listbox" aria-expanded="false" aria-label="Wybierz model z listy">
+                            <span class="picker-text" id="model-picker-text">—</span>
+                            <i class="ph ph-caret-down picker-caret"></i>
+                        </button>
+                        <ul class="picker-list" id="model-picker-list" role="listbox" hidden aria-label="Wybierz model z listy"></ul>
+                    </div>
                     <button class="secondary" id="refresh-models" type="button">
                         <i class="ph ph-arrows-clockwise"></i> Odśwież
                     </button>
+
                 </div>
                 <div id="model-custom-row" style="display:none;">
                     <input id="ollama-model" type="text" placeholder="Wpisz własną nazwę modelu (np. unsloth/Inkling-2-Mini-GGUF)" aria-label="Niestandardowa nazwa modelu">
@@ -1302,6 +1502,14 @@
             <label class="field">
                 <span>Timeout narzędzia / późnego workera (s)</span>
                 <input id="tool-timeout" type="number" min="0.1" max="86400" step="0.1">
+            </label>
+            <label class="field">
+                <span>Limit wywołań narzędzi w jednej odpowiedzi</span>
+                <input id="max-tool-calls" type="number" min="1" max="1000" step="1" value="15">
+            </label>
+            <label class="field">
+                <span>Limit znaków wyników narzędzi (500–100000)</span>
+                <input id="tool-char-limit" type="number" min="500" max="100000" step="250" value="2000">
             </label>
 
             <h3>Katalogi robocze</h3>
@@ -1380,18 +1588,61 @@
                     <label class="connection" id="connection" title="Wybierz aktywny model">
                         <span class="status-dot"></span>
                         <i class="ph ph-cpu"></i>
-                        <select id="quick-model" aria-label="Wybierz model">
-                            <option value="">Łączenie…</option>
-                        </select>
+                        <div class="picker quick" id="quick-model">
+                            <button class="picker-btn" id="quick-model-btn" type="button"
+                                aria-haspopup="listbox" aria-expanded="false" aria-label="Wybierz model">
+                                <span class="picker-text" id="quick-model-text">Łączenie…</span>
+                                <i class="ph ph-caret-down picker-caret"></i>
+                            </button>
+                            <ul class="picker-list" id="quick-model-list" role="listbox" hidden aria-label="Wybierz model"></ul>
+                        </div>
                     </label>
                     <span id="mic-status" aria-live="polite"></span>
                 </div>
-                <button id="stop-voice" type="button" title="Zatrzymaj odczytywanie głosu">
-                    <i class="ph ph-speaker-slash"></i> Zatrzymaj głos
-                </button>
+                <div class="footer-right">
+                    <button id="stop-voice" type="button" title="Zatrzymaj odczytywanie głosu">
+                        <i class="ph ph-speaker-slash"></i> Zatrzymaj głos
+                    </button>
+                    <div class="composer-reasoning" id="composer-reasoning" hidden
+                         title="Wysiłek rozumowania modelu">
+                        <span class="reasoning-label" id="composer-reasoning-label">Rozumowanie</span>
+                        <div class="effort-bar" id="effort-bar">
+                            <div class="effort-track" aria-hidden="true">
+                                <div class="effort-fill" id="effort-fill">
+                                    <div class="effort-fill-highlight" aria-hidden="true"></div>
+                                </div>
+                                <div class="effort-notches" id="effort-notches"></div>
+                            </div>
+                            <div class="effort-knob" id="effort-knob" aria-hidden="true"></div>
+                            <input type="range" id="composer-reasoning-effort"
+                                   aria-label="Wysiłek rozumowania"
+                                   min="0" max="0" step="1" value="0"
+                                   title="Wysiłek rozumowania modelu">
+                        </div>
+                        <span class="reasoning-value" id="composer-reasoning-value">Wyłączone</span>
+                    </div>
+                </div>
             </div>
         </div>
     </main>
+
+    <div class="top-right-float" id="top-right-float" hidden>
+        <button class="float-btn primary" id="save-settings-float" type="button" title="Zapisz ustawienia">
+            <i class="ph ph-floppy-disk"></i><span>Zapisz</span>
+        </button>
+    </div>
+    <div class="ctx-meter" id="ctx-meter" hidden
+         title="Wykorzystanie kontekstu w ostatniej pracy agenta">
+        <span class="ctx-ring">
+            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+                <circle class="track" cx="10" cy="10" r="7.5" fill="none" stroke-width="2.6" />
+                <circle class="fill" id="ctx-ring-fill" cx="10" cy="10" r="7.5" fill="none" stroke-width="2.6"
+                    stroke-linecap="round" stroke-dasharray="47.12" stroke-dashoffset="47.12" />
+            </svg>
+        </span>
+        <span class="ctx-text" id="ctx-text">0 / 0</span>
+    </div>
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
     <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
         <div class="modal-box">
@@ -1475,6 +1726,8 @@
         let controller = null;
         let recording = false;
         let autoScroll = true;
+        let currentView = "chat";
+        let ctxUsage = null;
 
         // Załączniki oczekujące na wysłanie: { file, previewUrl, id, uploading, removed }
         const attachButton = $("attach");
@@ -2728,6 +2981,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             hideApproval();
             hideQuestion();
             activeChatId = null;
+            resetCtxMeter();
             renderEmpty();
             setTitle(NEW_CHAT_TITLE);
             renderHistory();
@@ -2984,6 +3238,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                         showWarning(event.message);
                     } else if (event.type === "approval_pending" || event.type === "question_pending") {
                         // heartbeat; the modal is already visible
+                    } else if (event.type === "ctx") {
+                        ctxUsage = {
+                            used: Number(event.used) || 0,
+                            total: Number(event.total) || 0,
+                        };
+                        renderCtxMeter();
                     } else if (event.type === "stream_end") {
                         streamEndReason = event.reason || "error";
                     } else if (event.type === "done") {
@@ -3057,8 +3317,51 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                             .catch((error) => { micStatus.textContent = `Błąd TTS: ${error.message}`; });
                     }
                 }
+                renderCtxMeter();
                 await refreshChats();
             }
+        }
+
+        function formatCtxTokens(n) {
+            const value = Math.round(Number(n) || 0);
+            if (value >= 1000) {
+                const k = value / 1000;
+                return k >= 100 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
+            }
+            return `${value}`;
+        }
+
+        function resetCtxMeter() {
+            ctxUsage = null;
+            renderCtxMeter();
+        }
+
+        function renderCtxMeter() {
+            const meter = $("ctx-meter");
+            if (!meter) return;
+            if (currentView !== "chat") {
+                meter.hidden = true;
+                return;
+            }
+            // CTX jest wstawiony do domyślnego wiersza — zawsze widoczny w widoku czatu.
+            const fill = $("ctx-ring-fill");
+            const textEl = $("ctx-text");
+            meter.classList.remove("ok", "warn", "danger");
+            if (!ctxUsage || !ctxUsage.total) {
+                if (fill) fill.style.strokeDashoffset = "47.12";
+                if (textEl) textEl.textContent = "— / —";
+                meter.hidden = false;
+                return;
+            }
+            const ratio = Math.max(0, Math.min(1, ctxUsage.used / ctxUsage.total));
+            if (ratio >= 0.9) meter.classList.add("danger");
+            else if (ratio >= 0.75) meter.classList.add("warn");
+            else meter.classList.add("ok");
+            const circumference = 47.12;
+            const offset = circumference * (1 - ratio);
+            if (fill) fill.style.strokeDashoffset = `${offset}`;
+            if (textEl) textEl.textContent = `${formatCtxTokens(ctxUsage.used)} / ${formatCtxTokens(ctxUsage.total)}`;
+            meter.hidden = false;
         }
 
         composer.addEventListener("submit", (event) => {
@@ -3139,11 +3442,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         function activateView(view) {
             const chat = view === "chat";
+            currentView = view;
             messages.style.display = chat ? "flex" : "none";
             composerWrap.style.display = chat ? "flex" : "none";
             $("settings").style.display = chat ? "none" : "block";
             chatNav.classList.toggle("active", chat);
             settingsNav.classList.toggle("active", !chat);
+            const floatContainer = $("top-right-float");
+            if (floatContainer) floatContainer.hidden = chat;
+            renderCtxMeter();
             if (chat) {
                 const active = chats.find((item) => item.id === activeChatId);
                 setTitle(active ? active.title : NEW_CHAT_TITLE);
@@ -3337,62 +3644,191 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         const CUSTOM_MODEL_SENTINEL = "__custom_model__";
 
-        function allModelSelectOptions() {
-            return Array.from($("model-select").options);
+        const modelPicker = createModelPicker("model-picker", {
+            placeholder: "— Wybierz model —",
+            onSelect: async (value) => {
+                if (!value) {
+                    await loadModels();
+                    return;
+                }
+                resetCtxMeter();
+                const custom = syncModelPickerInput();
+                if (custom) {
+                    const input = $("ollama-model");
+                    if (!input.value) input.focus();
+                    return;
+                }
+                try {
+                    settings = await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ ollama_model: value }),
+                    });
+                    showWarmupToast(value);
+                    setTimeout(pollWarmup, 1500);
+                    await loadModels();
+                } catch (error) {
+                    hideWarmupToast(true);
+                    await loadModels();
+                    $("settings-status").textContent = error.message;
+                }
+            },
+        });
+        const quickPicker = createModelPicker("quick-model", {
+            placeholder: "Łączenie…",
+            onSelect: async (value) => {
+                if (!value) {
+                    await loadModels();
+                    return;
+                }
+                resetCtxMeter();
+                try {
+                    settings = await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ ollama_model: value }),
+                    });
+                    showWarmupToast(value);
+                    setTimeout(pollWarmup, 1500);
+                    await loadModels();
+                } catch (error) {
+                    hideWarmupToast(true);
+                    await loadModels();
+                    $("settings-status").textContent = error.message;
+                }
+            },
+        });
+
+        function createModelPicker(rootId, { onSelect = null, placeholder = "—" } = {}) {
+            const root = $(rootId);
+            if (!root) return null;
+            const btn = root.querySelector(".picker-btn");
+            const textEl = root.querySelector(".picker-text");
+            const list = root.querySelector(".picker-list");
+            const state = { items: [], value: "", disabled: false, open: false };
+
+            const close = () => {
+                if (!state.open) return;
+                state.open = false;
+                list.hidden = true;
+                btn.setAttribute("aria-expanded", "false");
+            };
+            const open = () => {
+                if (state.disabled) return;
+                if (state.open) { close(); return; }
+                state.open = true;
+                list.hidden = false;
+                btn.setAttribute("aria-expanded", "true");
+                const idx = Math.max(0, state.items.findIndex(i => i.value === state.value));
+                const item = list.children[idx];
+                if (item) item.focus();
+            };
+
+            const render = () => {
+                const selected = state.items.find(i => i.value === state.value);
+                textEl.innerHTML = selected ? (selected.buttonHtml || selected.label) : placeholder;
+                list.replaceChildren(...state.items.map((item) => {
+                    const li = document.createElement("li");
+                    li.setAttribute("role", "option");
+                    li.tabIndex = -1;
+                    li.dataset.value = item.value;
+                    li.className = "picker-item" + (item.value === state.value ? " selected" : "");
+                    li.innerHTML = item.listHtml || `<span class="picker-item-name">${item.label}</span>`;
+                    li.addEventListener("mousedown", (e) => { e.preventDefault(); select(item.value); });
+                    return li;
+                }));
+            };
+
+            const select = (value) => {
+                state.value = value;
+                render();
+                close();
+                btn.focus();
+                if (onSelect) onSelect(value);
+            };
+
+            btn.addEventListener("click", open);
+            btn.addEventListener("keydown", (event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    open();
+                }
+            });
+            list.addEventListener("keydown", (event) => {
+                const children = Array.from(list.children);
+                const current = document.activeElement;
+                let idx = children.indexOf(current);
+                if (event.key === "ArrowDown") { event.preventDefault(); if (idx >= 0) children[Math.min(children.length - 1, idx + 1)]?.focus(); else if (children.length) children[0].focus(); }
+                else if (event.key === "ArrowUp") { event.preventDefault(); if (idx > 0) children[idx - 1]?.focus(); else if (children.length) children[0].focus(); }
+                else if (event.key === "Home") { event.preventDefault(); children[0]?.focus(); }
+                else if (event.key === "End") { event.preventDefault(); children[children.length - 1]?.focus(); }
+                else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); const el = document.activeElement; if (el?.classList?.contains("picker-item")) select(el.dataset.value); }
+                else if (event.key === "Escape") { event.preventDefault(); close(); btn.focus(); }
+                else if (event.key === "Tab") { close(); }
+            });
+            document.addEventListener("click", (event) => {
+                if (!root.contains(event.target)) close();
+            });
+
+            return {
+                setItems(items) { state.items = items; render(); },
+                setItemsAndValue(items, value) { state.items = items; state.value = value; render(); },
+                setValue(value) { state.value = value; render(); },
+                getValue() { return state.value; },
+                getItems() { return state.items; },
+                setDisabled(v) { state.disabled = Boolean(v); btn.disabled = Boolean(v); if (v) close(); },
+                setTitle(text) { btn.title = text || ""; },
+                focus() { btn.focus(); },
+                findItem(value) { return state.items.find((i) => i.value === value) || null; },
+            };
         }
 
+
         function syncModelPickerInput() {
-            const select = $("model-select");
             const input = $("ollama-model");
-            const custom = select.value === CUSTOM_MODEL_SENTINEL;
-            const visible = custom;
-            $("model-custom-row").style.display = visible ? "block" : "none";
-            if (visible) {
+            const custom = modelPicker.getValue() === CUSTOM_MODEL_SENTINEL;
+            $("model-custom-row").style.display = custom ? "block" : "none";
+            if (custom) {
                 input.disabled = modelConfiguration.model_editable === false;
             } else {
                 input.value = "";
                 input.disabled = true;
             }
-            return visible;
+            return custom;
         }
 
         function setModelPicker(value, { custom = false } = {}) {
-            const select = $("model-select");
             const input = $("ollama-model");
-            const known = allModelSelectOptions().some(
-                (o) => o.value === value && o.value !== CUSTOM_MODEL_SENTINEL
+            const known = modelPicker.getItems().some(
+                (item) => item.value === value && item.value !== CUSTOM_MODEL_SENTINEL
             );
             if (value && !custom && known) {
-                select.value = value;
+                modelPicker.setValue(value);
                 input.value = "";
             } else {
-                select.value = CUSTOM_MODEL_SENTINEL;
+                modelPicker.setValue(CUSTOM_MODEL_SENTINEL);
                 input.value = value || "";
             }
             syncModelPickerInput();
         }
 
         function populateModelSelect(value, models) {
-            const select = $("model-select");
-            const opts = [];
+            const items = [];
             const sentinel = value === CUSTOM_MODEL_SENTINEL ? "" : value;
             if (sentinel && !models.includes(sentinel)) {
-                opts.push({
-                    value: sentinel,
-                    label: `${sentinel} (zapisany model — niedostępny na liście)`,
-                    detected: false,
-                });
+                items.push(savedModelItem(sentinel));
             }
-            models.forEach((model) => opts.push({ value: model, label: model, detected: true }));
-            opts.push({ value: CUSTOM_MODEL_SENTINEL, label: "— Niestandardowa nazwa (wpisz) —", custom: true });
-            select.replaceChildren(...opts.map(({ value, label }) => {
-                const opt = document.createElement("option");
-                opt.value = value;
-                opt.textContent = label;
-                return opt;
-            }));
-            setModelPicker(value);
-            return select;
+            models.forEach((model) => items.push(detectedModelItem(model)));
+            items.push({
+                value: CUSTOM_MODEL_SENTINEL,
+                detected: false,
+                custom: true,
+                label: "— Niestandardowa nazwa (wpisz) —",
+                listHtml: '<span class="picker-item-name">— Niestandardowa nazwa (wpisz) —</span>',
+                buttonHtml: "— Niestandardowa nazwa (wpisz) —",
+            });
+            modelPicker.setItems(items);
+            modelPicker.setValue(value || CUSTOM_MODEL_SENTINEL);
+            syncModelPickerInput();
+            return modelPicker;
         }
 
         function fillSettingsForm() {
@@ -3406,6 +3842,8 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             $("response-timeout").value = settings.response_timeout ?? 300;
             $("stream-idle-timeout").value = settings.stream_idle_timeout ?? 30;
             $("tool-timeout").value = settings.tool_timeout ?? 10;
+            $("max-tool-calls").value = settings.max_tool_calls ?? 15;
+            $("tool-char-limit").value = settings.tool_char_limit ?? 2000;
             allowedDirectories = Array.isArray(settings.allowed_directories)
                 ? [...settings.allowed_directories]
                 : [];
@@ -3426,15 +3864,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         function updateModelControls() {
             const endpoint = $("ollama-endpoint");
-            const settingsSelect = $("model-select");
+            const settingsPick = modelPicker;
             const settingsCustomInput = $("ollama-model");
-            const quickModel = $("quick-model");
+            const quickPick = quickPicker;
             const endpointEditable = modelConfiguration.endpoint_editable !== false;
             const modelEditable = modelConfiguration.model_editable !== false;
             endpoint.disabled = !endpointEditable;
-            settingsSelect.disabled = !modelEditable;
+            settingsPick.setDisabled(!modelEditable);
             settingsCustomInput.disabled = !modelEditable;
-            quickModel.disabled = !modelEditable;
+            quickPick.setDisabled(!modelEditable);
 
             const reasons = [
                 !endpointEditable ? modelConfiguration.endpoint_reason : "",
@@ -3445,9 +3883,9 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             ].filter(Boolean);
             $("model-config-hint").textContent = reasons.join(" ");
             endpoint.title = !endpointEditable ? modelConfiguration.endpoint_reason : "";
-            settingsSelect.title = !modelEditable ? modelConfiguration.model_reason : "";
+            settingsPick.setTitle(!modelEditable ? modelConfiguration.model_reason : "");
             settingsCustomInput.title = !modelEditable ? modelConfiguration.model_reason : "";
-            quickModel.title = !modelEditable ? modelConfiguration.model_reason : "";
+            quickPick.setTitle(!modelEditable ? modelConfiguration.model_reason : "");
             $("api-key-input").disabled = false;
             $("apply-api-key").disabled = false;
             $("clear-api-key").disabled = false;
@@ -3458,14 +3896,19 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
         function markDisconnected(reasonText = "") {
             availableModels = [];
+            visionByModel = {};
+            thinkingByModel = {};
+            toolsByModel = {};
             const fallback = lastCurrentModel || settings.ollama_model || "";
             populateModelSelect(fallback, []);
-            const quick = $("quick-model");
-            const opt = document.createElement("option");
-            opt.value = fallback;
-            opt.textContent = fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem";
-            quick.replaceChildren(opt);
-            quick.value = fallback;
+            quickPicker.setItemsAndValue([
+                {
+                    value: fallback,
+                    detected: false,
+                    listHtml: `<span class="picker-item-name">${fallback ? fallback + " (brak połączenia)" : "Brak połączenia z modelem"}</span>`,
+                    buttonHtml: fallback ? `${fallback} (brak połączenia)` : "Brak połączenia z modelem",
+                },
+            ], fallback);
             if (reasonText) $("settings-status").textContent = reasonText;
             setConnection(false);
             updateModelControls();
@@ -3474,37 +3917,263 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             if (setupStatus) renderSetupUI();
         }
 
+        function showToast(message, kind = "info", duration = 4200) {
+            const container = $("toast-container");
+            if (!container) return;
+            const toast = document.createElement("div");
+            const icon =
+                kind === "error" ? "ph-warning-circle"
+                : kind === "success" ? "ph-check-circle"
+                : "ph-info";
+            toast.className = `toast ${kind}`;
+            let content =
+                `<span class="toast-icon"><i class="ph ${icon}"></i></span><span class="toast-message"></span>`;
+            toast.innerHTML = content;
+            toast.querySelector(".toast-message").textContent = message;
+            container.append(toast);
+            setTimeout(() => {
+                toast.classList.add("toast-out");
+                setTimeout(() => toast.remove(), 220);
+            }, duration);
+        }
+
+        const normalizeReasoningLevels = (levels) => Array.isArray(levels)
+            ? [...new Set(levels.filter((l) => typeof l === "string" && l.trim()).map((l) => l.trim().toLowerCase()))]
+            : [];
+
+        // Lowikowe kolejności poziomów rozumowania (naj-bardziej intensywne na końcu).
+        const REASONING_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        const REASONING_DISABLED_LEVELS = ["none", "off", "disabled", "false", "null", ""];
+        // Zachowujemy zachowany przez backend pełny lista poziomów - filtrujemy
+        // tylko poziomy znacznie dłuższe niż disabled, nigdy ich nie odrzuca.
+        function sortReasoningEffortLevels(levels) {
+            return levels
+                .filter((l) => !REASONING_DISABLED_LEVELS.includes(String(l).trim().toLowerCase()))
+                .sort((a, b) => {
+                    const ai = REASONING_EFFORT_ORDER.indexOf(String(a).trim().toLowerCase());
+                    const bi = REASONING_EFFORT_ORDER.indexOf(String(b).trim().toLowerCase());
+                    const rankA = ai === -1 ? REASONING_EFFORT_ORDER.length : ai;
+                    const rankB = bi === -1 ? REASONING_EFFORT_ORDER.length : bi;
+                    return rankA - rankB || String(a).localeCompare(String(b));
+                });
+        }
+
+        const DEFAULT_REASONING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+        let currentReasoningLevels = [];
+
+        function renderEffortNotches(steps) {
+            const container = $("effort-notches");
+            if (!container) return;
+            const total = Math.max(0, Math.round(Number(steps) || 0));
+            const notches = [];
+            for (let i = 1; i < total; i++) {
+                const notch = document.createElement("div");
+                notch.className = "effort-notch";
+                notch.style.left = `${(i / total) * 100}%`;
+                notches.push(notch);
+            }
+            container.replaceChildren(...notches);
+        }
+
+        function syncReasoningProgress() {
+            const wrap = $("composer-reasoning");
+            const slider = $("composer-reasoning-effort");
+            const bar = $("effort-bar");
+            if (!wrap || !slider) return;
+            const max = Number(slider.max || "0");
+            const value = Number(slider.value || "0");
+            const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+            if (bar) {
+                bar.style.setProperty("--fill", `${pct}%`);
+                bar.setAttribute("data-value", String(value));
+            }
+            wrap.classList.toggle("is-full", max > 0 && value >= max);
+            wrap.classList.toggle("effort-disabled", slider.disabled);
+        }
+        // Delegated on the slider so any future code path gets a consistent bar.
+        const reasoningEffort = $("composer-reasoning-effort");
+        if (reasoningEffort) reasoningEffort.addEventListener("input", syncReasoningProgress);
+
+        const indexForLevel = (levels, level) => {
+            if (!Array.isArray(levels) || !level) return 0;
+            const idx = levels.indexOf(String(level).trim().toLowerCase());
+            return idx === -1 ? 0 : idx + 1;
+        };
+        const levelForIndex = (levels, index) => {
+            if (!Array.isArray(levels) || index <= 0 || index > levels.length) return "";
+            return levels[index - 1];
+        };
+
+        function renderComposerReasoning(levels, supportsThinking) {
+            const wrap = $("composer-reasoning");
+            const slider = $("composer-reasoning-effort");
+            const val = $("composer-reasoning-value");
+            if (!wrap || !slider || !val) return;
+            if (!supportsThinking) {
+                slider.max = "0";
+                slider.value = "0";
+                syncReasoningProgress();
+                wrap.hidden = true;
+                slider.disabled = true;
+                slider.title = "Brak rozumowania - model nie obsługuje tego parametru";
+                return;
+            }
+            let safe = sortReasoningEffortLevels(normalizeReasoningLevels(levels));
+            if (!safe.length) {
+                // Backend nie podał poziomów, ale model obsługuje rozumowanie -
+                // dajemy pełną ladderę i nie ucinamy żadnych poziomów.
+                safe = [...DEFAULT_REASONING_LEVELS];
+            }
+            currentReasoningLevels = safe;
+            wrap.hidden = false;
+            slider.disabled = false;
+            slider.min = "0";
+            slider.max = String(safe.length);
+            renderEffortNotches(safe.length);
+            syncReasoningProgress();
+            const saved = String(settings.reasoning || "").trim().toLowerCase();
+            const index = indexForLevel(safe, saved);
+            slider.value = String(index);
+            val.textContent = index === 0 ? "Wyłączone" : saved;
+            syncReasoningProgress();
+            wrap.title = "Wysiłek rozumowania modelu";
+        }
+
+        let visionByModel = {};
+        let thinkingByModel = {};
+        let toolsByModel = {};
+
+        function capabilityIcons(model) {
+            const parts = [];
+            if (visionByModel[model] === true) parts.push('<i class="ph ph-eye" title="Obraz"></i>');
+            if (thinkingByModel[model] === true) parts.push('<i class="ph ph-brain" title="Myślenie"></i>');
+            if (toolsByModel[model] === true) parts.push('<i class="ph ph-toolbox" title="Narzędzia"></i>');
+            const unknown = [
+                visionByModel[model], thinkingByModel[model], toolsByModel[model],
+            ].filter((v) => v === null || v === undefined).length;
+            if (unknown > 0) parts.push('<span class="picker-unknown">?</span>');
+            return parts.join("");
+        }
+
+        function detectedModelItem(model, note = "") {
+            const icons = capabilityIcons(model);
+            return {
+                value: model,
+                detected: true,
+                listHtml: `<span class="picker-item-name">${model}</span><span class="picker-icons">${icons}</span>`,
+                buttonHtml: `<span class="picker-name">${model}</span><span class="picker-icons">${icons}</span>`,
+                label: `${model} ${icons}`,
+            };
+        }
+
+        function savedModelItem(model, suffix = "(zapisany model — niedostępny na liście)") {
+            return {
+                value: model,
+                detected: false,
+                listHtml: `<span class="picker-item-name">${model} <span class="muted" style="color:var(--text-muted)">${suffix}</span></span>`,
+                buttonHtml: model,
+                label: `${model} (${suffix})`,
+            };
+        }
+
+        let warmupToast = null;
+        function showWarmupToast(model) {
+            hideWarmupToast(true);
+            const container = $("toast-container");
+            if (!container) return;
+            const toast = document.createElement("div");
+            toast.className = "toast info";
+            toast.innerHTML = `<span class="toast-icon"><i class="ph ph-spinner float-spin"></i></span><span class="toast-message"></span>`;
+            toast.querySelector(".toast-message").textContent = model ? `Ładowanie modelu „${model}”…` : "Ładowanie modelu…";
+            container.append(toast);
+            warmupToast = toast;
+        }
+        function hideWarmupToast(instant = false) {
+            if (!warmupToast) return;
+            const toast = warmupToast;
+            warmupToast = null;
+            if (instant) { toast.remove(); return; }
+            toast.classList.add("toast-out");
+            setTimeout(() => toast.remove(), 220);
+        }
+        function pollWarmup() {
+            api("/api/warmup/status").then(async (status) => {
+                if (status && status.loading) {
+                    setTimeout(pollWarmup, 1000);
+                    return;
+                }
+                hideWarmupToast();
+                showToast("Model załadowany.", "success");
+                // Refresh dropdown metadata (vision/thinking/tools) now that the
+                // model is loaded - the backend invalidated the capability caches.
+                try { await loadModels({ refreshSetup: false }); } catch (_error) {}
+            }).catch(() => {
+                setTimeout(pollWarmup, 2000);
+            });
+        }
+
+        async function checkApiConnection() {
+            const btn = $("api-check-button");
+            if (btn) btn.disabled = true;
+            const icon = btn ? btn.querySelector("i") : null;
+            if (icon) icon.classList.add("float-spin");
+            try {
+                const result = await api("/api/models");
+                const models = Array.isArray(result.models) ? result.models : [];
+                showToast(
+                    `Połączenie API OK — ${models.length} ${models.length === 1 ? "model" : "modeli"} na serwerze.`,
+                    "success"
+                );
+            } catch (error) {
+                showToast(`Połączenie API nieudane: ${error.message}`, "error");
+            } finally {
+                if (icon) icon.classList.remove("float-spin");
+                if (btn) btn.disabled = false;
+            }
+        }
+
         async function loadModels({ refreshSetup = true } = {}) {
-            const quickSelect = $("quick-model");
+            resetCtxMeter();
             const status = $("settings-status");
             const setQuick = (items, selected) => {
                 // quick-model: szybki wybór wykrytych modeli + zapisany, nierozpoznany.
-                quickSelect.replaceChildren(...items.map(({ value, label }) => {
-                    const opt = document.createElement("option");
-                    opt.value = value;
-                    opt.textContent = label;
-                    return opt;
-                }));
-                if (selected) quickSelect.value = selected;
+                quickPicker.setItemsAndValue(items, selected || "");
             };
             try {
                 const result = await api("/api/models");
                 const models = Array.isArray(result.models) ? result.models : [];
                 const current = typeof result.current === "string" ? result.current : "";
                 modelConfiguration = result.model_configuration || modelConfiguration;
+                visionByModel = result.vision_by_model && typeof result.vision_by_model === "object"
+                    ? result.vision_by_model
+                    : {};
+                thinkingByModel = result.thinking_by_model && typeof result.thinking_by_model === "object"
+                    ? result.thinking_by_model
+                    : {};
+                toolsByModel = result.tools_by_model && typeof result.tools_by_model === "object"
+                    ? result.tools_by_model
+                    : {};
                 availableModels = models;
                 if (current) lastCurrentModel = current;
 
                 // quick-model: wykryte modele + zapisany model jeśli niedosłownie dopasowany.
-                const quickItems = models.map((model) => ({ value: model, label: model }));
+                const quickItems = models.map((model) => detectedModelItem(model));
                 if (current && !models.includes(current)) {
-                    quickItems.unshift({
-                        value: current,
-                        label: `${current} (zapisany model — niedostępny na liście)`,
+                    quickItems.unshift(savedModelItem(current));
+                }
+                if (!quickItems.length) {
+                    quickItems.push({
+                        value: "",
+                        detected: false,
+                        listHtml: `<span class="picker-item-name">Brak modeli</span>`,
+                        buttonHtml: "Brak modeli",
                     });
                 }
-                if (!quickItems.length) quickItems.push({ value: "", label: "Brak modeli" });
                 setQuick(quickItems, current);
+                renderComposerReasoning(
+                    result.reasoning_levels,
+                    current ? thinkingByModel[current] === true : false
+                );
 
                 populateModelSelect(current, models);
                 const undetected = current && !models.includes(current);
@@ -3555,33 +4224,39 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             label.classList.toggle("fail", !ok);
         }
 
-        $("quick-model").addEventListener("change", async (event) => {
-            const selectedModel = event.target.value;
-            if (!selectedModel) {
-                await loadModels();
-                return;
-            }
-            try {
-                settings = await api("/api/settings", {
-                    method: "PUT",
-                    body: JSON.stringify({ ollama_model: selectedModel }),
-                });
-                await loadModels();
-            } catch (error) {
-                await loadModels();
-                $("settings-status").textContent = error.message;
-            }
-        });
+        const composerReasoning = $("composer-reasoning-effort");
+        if (composerReasoning) {
+            const valueEl = $("composer-reasoning-value");
+            const readLevel = () => {
+                const idx = Number(composerReasoning.value || "0");
+                return levelForIndex(currentReasoningLevels, idx);
+            };
+            composerReasoning.addEventListener("input", () => {
+                if (valueEl) {
+                    const level = readLevel();
+                    valueEl.textContent = level ? level : "Wyłączone";
+                }
+            });
+            composerReasoning.addEventListener("change", async () => {
+                const level = readLevel();
+                if (level === String(settings.reasoning || "").trim().toLowerCase()) return;
+                try {
+                    settings = await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ reasoning: level }),
+                    });
+                    const saved = String(settings.reasoning || "").trim().toLowerCase();
+                    if (valueEl) valueEl.textContent = saved ? saved : "Wyłączone";
+                    composerReasoning.value = String(indexForLevel(currentReasoningLevels, saved));
+                    syncReasoningProgress();
+                    showToast(saved ? `Rozumowanie: ${saved}` : "Rozumowanie wyłączone.", "success", 3000);
+                } catch (error) {
+                    showToast(`Połączenie z API nieudane: ${error.message}`, "error");
+                }
+            });
+        }
 
         $("refresh-models").addEventListener("click", () => loadModels());
-
-        $("model-select").addEventListener("change", () => {
-            const custom = syncModelPickerInput();
-            if (custom) {
-                const input = $("ollama-model");
-                if (!input.value) input.focus();
-            }
-        });
 
         async function saveSettings(reload = true) {
             const status = $("settings-status");
@@ -3594,6 +4269,8 @@ const changes = {
     response_timeout: parseFloat($("response-timeout").value) || 300,
     stream_idle_timeout: parseFloat($("stream-idle-timeout").value) || 30,
     tool_timeout: parseFloat($("tool-timeout").value) || 10,
+    max_tool_calls: Math.max(1, parseInt($("max-tool-calls").value, 10) || 15),
+    tool_char_limit: Math.max(500, parseInt($("tool-char-limit").value, 10) || 2000),
 
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
@@ -3620,10 +4297,11 @@ if (!toolsData?.outside_read_locked) {
                 ) {
                     changes.ollama_endpoint = endpointValue;
                 }
-                const customModelSelected = $("model-select").value === CUSTOM_MODEL_SENTINEL;
+                const mindPicker = modelPicker;
+                const customModelSelected = mindPicker.getValue() === CUSTOM_MODEL_SENTINEL;
                 const modelValue = customModelSelected
                     ? ($("ollama-model").value || "").trim()
-                    : ($("model-select").value || "").trim();
+                    : (mindPicker.getValue() || "").trim();
                 if (
                     modelConfiguration.model_editable !== false
                     && modelValue
@@ -3636,6 +4314,11 @@ if (!toolsData?.outside_read_locked) {
 body: JSON.stringify(changes),
                 });
                 fillSettingsForm();
+                if (changes.ollama_model || changes.ollama_endpoint) {
+                    showWarmupToast(changes.ollama_model || "nowy serwer");
+                    setTimeout(pollWarmup, 1500);
+                }
+                showToast("Zapisano ustawienia.", "success");
                 if (reload) {
                     status.textContent = "Zapisano ustawienia.";
                     await refreshChats();
@@ -3644,10 +4327,13 @@ body: JSON.stringify(changes),
             } catch (error) {
                 if (changes.ollama_model) await loadModels();
                 status.textContent = error.message;
+                showToast(`Błąd zapisu ustawień: ${error.message}`, "error");
             }
         }
 
         $("save-settings").addEventListener("click", () => saveSettings(true));
+        $("save-settings-float").addEventListener("click", () => saveSettings(true));
+        $("api-check-button").addEventListener("click", checkApiConnection);
 
         showHistory.addEventListener("change", () => {
             historySection.hidden = !showHistory.checked;

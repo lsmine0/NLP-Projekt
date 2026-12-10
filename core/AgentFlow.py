@@ -23,7 +23,7 @@ import time
 import uuid
 from typing import Callable, Optional
 
-DEFAULT_TOOL_CHARS = 1024
+DEFAULT_TOOL_CHARS = 2000
 MAX_CREATED_ATTACHMENTS = 4  # #70: limit obrazów z jednego wywołania narzędzia w zdarzeniu GUI
 DEFAULT_TOOL_TIMEOUT = 10
 DEFAULT_RESERVE_TOKENS = 8000
@@ -126,6 +126,7 @@ class AgentFlow:
         system_prompt: Optional[str] = None,
         reserve_tokens: int = 1024,
         max_tool_calls: int = 15,
+        tool_chars: int = DEFAULT_TOOL_CHARS,
         auto_budget: bool = True,
         *,
         tool_handle: ToolHandle | None = None,
@@ -153,9 +154,11 @@ class AgentFlow:
             self.ollama.auto_budget = bool(auto_budget)
 
         self.num_ctx = 0
+        self.last_prompt_tokens: Optional[int] = None
         self.reserve_tokens = max(256, int(reserve_tokens))
         self.max_context_tokens = 2048
         self.max_tool_calls = max(1, int(max_tool_calls))
+        self.tool_chars = max(1, int(tool_chars))
         # 0 = auto: dotychczasowe reserve_tokens. Wartość dodatnia to twardy
         # limit tokenów odpowiedzi niezależny od rozmiaru kontekstu.
         self.max_response_tokens = max(0, int(max_response_tokens))
@@ -273,6 +276,7 @@ class AgentFlow:
         if not actual_prompt:
             return
 
+        self.last_prompt_tokens = int(actual_prompt)
         est = Contx.ContextHandle.HistoryTokens(messages)
         if not est:
             return
@@ -369,12 +373,13 @@ class AgentFlow:
         return created
 
     def _AddToolResult(self, call: dict, raw_result: str) -> None:
+        budget = max(1, int(getattr(self, "tool_chars", DEFAULT_TOOL_CHARS)))
         result, truncated = Contx.ContextHandle.TruncateJson(
-            raw_result, DEFAULT_TOOL_CHARS // 4
+            raw_result, budget // 4
         )
         if truncated:
             Logger.printWarning(
-                f"Wynik toola '{call['name']}' ograniczony do {DEFAULT_TOOL_CHARS} "
+                f"Wynik toola '{call['name']}' ograniczony do {budget} "
                 f"znaków (oznaczenie 'truncated')."
             )
         Contx.ContextHandle.Add(

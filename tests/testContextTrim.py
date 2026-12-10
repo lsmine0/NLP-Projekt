@@ -423,7 +423,7 @@ def test_agentflow_run_stream():
 
 def test_constants():
     print("  - constants")
-    assert DEFAULT_TOOL_CHARS == 1024, "DEFAULT_TOOL_CHARS wrong"
+    assert DEFAULT_TOOL_CHARS == 2000, "DEFAULT_TOOL_CHARS wrong"
     assert DEFAULT_TOOL_TIMEOUT == 10, "DEFAULT_TOOL_TIMEOUT wrong"
     assert DEFAULT_RESERVE_TOKENS == 8000, "DEFAULT_RESERVE_TOKENS wrong"
     assert DEFAULT_NUM_CTX == 16384, "DEFAULT_NUM_CTX wrong"
