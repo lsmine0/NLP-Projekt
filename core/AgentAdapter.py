@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Iterator
 from core import Logger
 from core.AgentFlow import AgentFlow
 from handlers.ContextHandle import ContextHandle
-from core.ModelProvider import ModelProvider
+from core.ModelProvider import ModelProvider, get_model_names
 from handlers.ToolHandle import ToolHandle
 from handlers.STTHandle import STTHandle
 from handlers.TTSHandle import SoundDeviceSink, TTSHandle
@@ -143,6 +143,8 @@ class OllamaAgent(AgentBase):
         response_timeout: float = 300.0,
         stream_idle_timeout: float = 30.0,
         tool_timeout: float | None = None,
+        max_tool_calls: int | None = None,
+        tool_char_limit: int | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.model = model
@@ -165,6 +167,8 @@ class OllamaAgent(AgentBase):
             response_timeout=response_timeout,
             stream_idle_timeout=stream_idle_timeout,
             tool_timeout=tool_timeout,
+            **({"max_tool_calls": max_tool_calls} if max_tool_calls is not None else {}),
+            **({"tool_chars": tool_char_limit} if tool_char_limit is not None else {}),
         )
         self.handler: ModelProvider = self.flow.ollama
         self.history: list[dict] = self.flow.context
@@ -285,7 +289,7 @@ class OllamaAgent(AgentBase):
 
     def _get_handler(self) -> ModelProvider:
         if not self.handler.model or (self.model and self.handler.model != self.model):
-            names = [model.id for model in self.handler.GetModels()]
+            names = get_model_names(self.handler.GetModels())
             target = self.model or (names[0] if names else "")
             if not target:
                 raise RuntimeError("Na serwerze nie ma żadnego modelu.")
@@ -571,6 +575,10 @@ def create_agent(
         limits["stream_idle_timeout"] = float(settings["stream_idle_timeout"])
     if settings.get("tool_timeout") is not None:
         limits["tool_timeout"] = float(settings["tool_timeout"])
+    if "max_tool_calls" in settings:
+        limits["max_tool_calls"] = max(1, int(settings.get("max_tool_calls") or 15))
+    if "tool_char_limit" in settings:
+        limits["tool_char_limit"] = max(500, int(settings.get("tool_char_limit") or 2000))
     return OllamaAgent(
         settings["ollama_endpoint"],
         settings["ollama_model"],

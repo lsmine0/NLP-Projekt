@@ -43,6 +43,18 @@ class FakeProvider:
     def GetNumCtx(self):
         return 16384
 
+    def GetVisionMap(self, names):
+        return {name: True for name in names}
+
+    def GetThinkingMap(self, names):
+        return {name: True for name in names}
+
+    def GetToolsMap(self, names):
+        return {name: True for name in names}
+
+    def InvalidateCapabilityCaches(self):
+        self.calls += 1
+
     def EnsureContextBudget(self, messages, **kwargs):
         return None
 

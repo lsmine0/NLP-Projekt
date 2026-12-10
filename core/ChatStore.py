@@ -417,11 +417,15 @@ class SettingsStore:
             "response_timeout": 300,
             "stream_idle_timeout": 30,
             "tool_timeout": 10,
+            "max_tool_calls": 15,
+            "tool_char_limit": 2000,
             "allowed_directories": [],
             "outside_read_policy": "ask",
             "model_backend": "auto",
             "local_model_id": "",
             "local_model_path": "",
+            "model_capabilities": {},
+            "reasoning": "",
         }
 
     def get(self) -> dict:

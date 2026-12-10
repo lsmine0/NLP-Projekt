@@ -72,6 +72,8 @@ Limity można ustawić zmiennymi środowiskowymi albo w `data/settings.json`. Zm
 | `response_timeout` | `300` | łączny czas jednego strumienia modelu |
 | `stream_idle_timeout` | `30` | maks. cisza między chunkami |
 | `tool_timeout` | `10` | czas oczekiwania na narzędzie / późnego workera |
+| `max_tool_calls` | `15` | limit wywołań narzędzi w jednej odpowiedzi (1–1000) |
+| `tool_char_limit` | `2000` | limit znaków wyników narzędzi przed truncatem (500–100000) |
 | `allowed_directories` | `[]` | dodatkowe katalogi zapisu i edycji plików |
 | `outside_read_policy` | `ask` | odczyt poza workspace: `allow`, `ask`, `deny` |
 
