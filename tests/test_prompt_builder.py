@@ -96,7 +96,7 @@ def test_tool_prompt_is_bounded_regardless_of_registry_size() -> None:
     """Rejestr z jednym i z dwudziestoma toolami daje prompt tej samej długości."""
     minimal = build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False,
+        images=False, interactions=False, peripherals=False,
     )
     full = build_tools(workspace_dir=".")
 
