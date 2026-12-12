@@ -159,6 +159,88 @@ Dodatkowo narzędzia plikowe nie mogą odczytywać ani zmieniać `data/settings.
 
 To nie jest pełna izolacja systemowa: `run_python` nadal wykonuje kod w podprocesie (z oczyszczonym środowiskiem z typowych sekretów) i nie zastępuje sandboxa OS. `allow_session` dla odczytu działa per narzędzie, nie per katalog.
 
+### Narzędzia peryferyjne (jasność, screenshot, głośność, druk)
+
+Grupa `peripherals` jest domyślnie włączona w `build_tools`. Wszystkie zależności opcjonalne są importowane leniwie — brak pakietu nie blokuje startu aplikacji, tylko daje czytelny błąd z podpowiedzią.
+
+| Narzędzie | Ryzyko | Opis |
+|---|---|---|
+| `get_peripheral_capabilities` | read | Dostępne backendy i komendy systemowe na tej maszynie. |
+| `list_displays` | read | Monitory, indeksy i geometria (przydatne do screenshotów). |
+| `get_brightness` | read | Jasność monitorów w procentach. |
+| `set_brightness` | write | Jasność bezwzględna (0–100) albo `delta`. |
+| `take_screenshot` | write | Zapis PNG/JPEG do workspace; opcjonalnie załącznik czatu. |
+| `get_volume` | read | Głośność domyślnego wyjścia i mute. |
+| `set_volume` | write | Głośność bezwzględna, `delta` albo mute. |
+| `list_printers` | read | Drukarki i status (CUPS / Windows). |
+| `print_document` | write | PDF/TXT/PNG/JPEG; bez konwersji DOC/DOCX. |
+| `cancel_print_job` | write | Anulowanie zlecenia druku. |
+
+Zależności pip: `screen-brightness-control`, `mss` oraz `pycaw` tylko na Windows. Głośność na Linuksie korzysta z systemowych `pactl` → `wpctl` → `amixer`, a druk z CUPS (`lp`, `lpstat`, `cancel`). Na Windows drukowanie używa PowerShell (`Start-Process -Verb Print`, `Remove-PrintJob`).
+
+Ograniczenia v1:
+
+- **Screenshot** domyślnie zapisuje plik `screenshots/screenshot-<timestamp>.png`. Obraz nie jest automatycznie przekazywany do modelu — `attach_to_chat=true` dodaje go do czatu, żeby zobaczył go użytkownik w GUI. Na Wayland `mss` może zwrócić czarny obraz; używany jest wtedy fallback `grim` / `gnome-screenshot` / `spectacle`.
+- **Jasność** wymaga `screen-brightness-control`; na Linuksie zewnętrzne monitory przez DDC/CI wymagają dostępu do `i2c-dev` — patrz sekcja niżej.
+- **Druk** obsługuje wyłącznie PDF, TXT, PNG i JPEG. `.doc`/`.docx` trzeba najpierw zapisać jako PDF. Na Windows v1 drukuje tylko na drukarce domyślnej, bez `copies`/`pages`/`duplex`; wywołanie może pokazać okno dialogowe aplikacji.
+- **Głośność** na Linuksie wymaga jednego z `pactl`/`wpctl`/`amixer`; na Windows `pycaw`.
+
+#### Dostęp do DDC/CI na Linuksie (grupa `i2c`)
+
+Na Linuksie `ddcutil` i `screen_brightness_control` sterują zewnętrznymi monitorami przez `/dev/i2c-*`. Domyślnie te urządzenia są dostępne tylko dla roota, dlatego `get_brightness` może zwrócić `no displays found` mimo włączonego DDC/CI w monitorze.
+
+Wystarczy jednorazowa konfiguracja — po niej aplikacja działa bez roota:
+
+```bash
+# 1. Grupa (jeśli nie istnieje)
+sudo groupadd -f i2c
+
+# 2. Reguła udev
+echo 'SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"' | \
+  sudo tee /etc/udev/rules.d/60-i2c.rules
+
+# 3. Przeładowanie reguł
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=i2c-dev
+
+# 4. Dodanie bieżącego użytkownika do grupy
+sudo usermod -aG i2c "$USER"
+```
+
+Następnie **wyloguj się i zaloguj ponownie** (restart samej aplikacji nie wystarczy — nowa grupa jest przypisywana przy logowaniu). Weryfikacja:
+
+```bash
+ls -l /dev/i2c-*
+# crw-rw---- root i2c /dev/i2c-...
+
+id
+# powinno zawierać i2c
+
+ddcutil detect
+# powinno wypisać podłączone monitory
+
+.venv/bin/python -c "import screen_brightness_control as sbc; print(sbc.list_monitors()); print(sbc.get_brightness())"
+```
+
+Po tej konfiguracji `get_brightness` i `set_brightness` powinny działać bez `sudo`. Jeśli `ddcutil detect` nadal nic nie widzi, sprawdź:
+
+- czy DDC/CI jest włączone w OSD monitora,
+- czy kabel/dock/KVM przepuszcza DDC/CI,
+- czy reguła udev została zastosowana: `udevadm info -a -n /dev/i2c-0`.
+
+Na Windowsie ten krok nie jest potrzebny — `screen_brightness_control` używa WMI/VCP przez sterownik grafiki.
+
+Zmiana głośności i jasności domyślnie prosi o zgodę (`write` → `ask`). Aby uniknąć pytania przy każdej zmianie, można dodać allowlistę w `data/settings.json`:
+
+```json
+{
+  "tool_policies": {
+    "set_volume": "allow",
+    "set_brightness": "allow"
+  }
+}
+```
+
 ### Zgody i pytania agenta
 
 Gdy polityka narzędzia to `ask`, agent zatrzymuje wykonanie i wysyła zdarzenie `approval_required` z:

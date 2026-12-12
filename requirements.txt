@@ -26,6 +26,11 @@ beautifulsoup4>=4.12.0
 ddgs>=7.0.0
 duckduckgo-search>=6.0.0
 
+# --- Narzędzia peryferyjne (jasność / screenshot / głośność) ---
+screen-brightness-control>=0.27
+mss>=9.0
+pycaw>=20240210; sys_platform == "win32"
+
 # --- MCP (Model Context Protocol) ---
 mcp>=2.3,<3
 

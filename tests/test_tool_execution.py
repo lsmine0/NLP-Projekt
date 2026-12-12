@@ -87,17 +87,17 @@ def test_builder_and_shared_registry():
     # Rejestr bez grup narzędzi: zostaje tylko meta-narzędzie list_tools.
     introspection_only = build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False,
+        images=False, interactions=False, peripherals=False,
     )
     assert [t["function"]["name"] for t in introspection_only.get_tools_list()] == [
         "list_tools"
     ]
     assert build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False, meta=False,
+        images=False, interactions=False, meta=False, peripherals=False,
     ).get_tools_list() == []
     # 19 bazowych + 2 obrazowe (#51) + ask_user + list_tools (introspekcja).
-    assert len(build_tools().get_tools_list()) == 25
+    assert len(build_tools().get_tools_list()) == 35
     tools = build_tools(files=False, web=False)
     flow = AgentFlow(tool_handle=tools)
     assert flow.ollama.ToolsHandle is flow.tools is tools
