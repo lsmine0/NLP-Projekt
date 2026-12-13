@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import handlers.ContextHandle as Contx
+from core.PromptBuilder import CROP_RULE, LOCATE_PROMPT
 from core.ModelProvider import ModelProvider, create_provider
 from core.RuntimeConfig import RuntimeConfig
 from handlers.ToolHandle import ToolHandle, use_tool_session
@@ -26,6 +27,7 @@ from typing import Callable, Optional
 DEFAULT_TOOL_CHARS = 2000
 MAX_CREATED_ATTACHMENTS = 4  # #70: limit obrazów z jednego wywołania narzędzia w zdarzeniu GUI
 DEFAULT_TOOL_TIMEOUT = 10
+LOCATE_TIMEOUT = 60  # #98: crop_image(object=...) czeka na odpowiedź modelu, nie tylko na dysk
 DEFAULT_RESERVE_TOKENS = 8000
 DEFAULT_RESPONSE_TIMEOUT = 300.0
 DEFAULT_STREAM_IDLE_TIMEOUT = 30.0
@@ -52,6 +54,28 @@ _TOOL_JSON_CORRECTION_NUDGE = (
     "Nie rób tego. Wywołaj narzędzie wyłącznie przez mechanizm tool_calls "
     "(function calling). Jeśli nie możesz, odpowiedz bez bloków JSON."
 )
+
+# #98: „wytnij/przytnij/wykadruj...” w poleceniu i brak odmowy albo pytania w krótkiej odpowiedzi.
+_CROP_REQUEST_RE = re.compile(
+    r"\b(?:(?:wy|przy)(?:tnij|tnie|ci[ąa][ćc])|(?:wy|s)?kadr(?:uj|owa[ćc])|crop(?:nij|uj))", re.IGNORECASE)
+_CROP_REFUSAL_RE = re.compile(r"\b(?:nie|brak|niestety)\b|\?", re.IGNORECASE)
+_CROP_ANNOUNCEMENT_MAX_CHARS = 300  # dłuższy tekst to odpowiedź, nie zapowiedź
+# Jako wiadomość użytkownika: po systemowej qwen3.5 w 4 z 30 prób odsyłał pustą odpowiedź.
+_CROP_RETRY_NUDGE = (
+    "Wycięcie zostało tylko zapowiedziane, nic nie powstało. Wywołaj teraz narzędzie "
+    "`crop_image` z parametrem object. Jeśli obiektu nie ma na zdjęciu, napisz to wprost."
+)
+
+_BOX_RE = re.compile(r"\[" + r"\s*,\s*".join([r"\s*(\d+(?:\.\d+)?)"] * 4) + r"\s*\]")
+
+
+def _ParseBox(text) -> Optional[tuple]:
+    """Pierwsza poprawna ramka [x1, y1, x2, y2] w skali 0-1000 jako ułamki 0-1 (#98)."""
+    for match in _BOX_RE.finditer(text if isinstance(text, str) else ""):
+        x0, y0, x1, y1 = (float(value) / 1000 for value in match.groups())
+        if x0 < x1 <= 1 and y0 < y1 <= 1:
+            return x0, y0, x1, y1
+    return None
 
 
 def _ParseToolArguments(raw) -> dict:
@@ -313,8 +337,66 @@ class AgentFlow:
         with use_tool_session(self.session_scope):
             return self.tools.execute_tool(name, args)
 
+    def _CanCropImages(self) -> bool:
+        """Czy w rozmowie są obrazy, a agent ma narzędzie `crop_image` (#98)."""
+        get_spec = getattr(self.tools, "get_tool_spec", None)
+        has_images = any(
+            isinstance(part, dict) and part.get("type") == "attachment"
+            for message in self.context if isinstance(message.get("content"), list)
+            for part in message["content"]
+        )
+        return bool(has_images and callable(get_spec) and get_spec("crop_image"))
+
+    def _OnlyAnnouncedCrop(self, user_input, answer: str) -> bool:
+        """Użytkownik prosił o wycięcie, a model skończył na zapowiedzi (#98)."""
+        if isinstance(user_input, list):
+            user_input = " ".join(
+                str(part.get("text", "")) for part in user_input if isinstance(part, dict)
+            )
+        text = self._VisibleText(answer)
+        return (
+            0 < len(text) <= _CROP_ANNOUNCEMENT_MAX_CHARS
+            and bool(_CROP_REQUEST_RE.search(user_input or ""))
+            and not _CROP_REFUSAL_RE.search(text)
+            and self._CanCropImages()
+        )
+
+    def _PayloadMessages(self) -> list:
+        """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98).
+
+        Zasada trafia tylko do kopii, więc rozmowy bez obrazów nie płacą za nią tokenami.
+        """
+        messages = list(self.context)
+        if self._CanCropImages():
+            if messages[0].get("role") == "system":
+                messages[0] = {**messages[0], "content": f"{messages[0]['content']}\n\n{CROP_RULE}"}
+            else:
+                messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
+        return list(self._ApiMessages(messages))
+
+    def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
+        """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98).
+
+        Pytamy ten sam model, ale bez historii, prompta agenta i narzędzi: w środku
+        rozmowy zgadywał współrzędne, a na samo pytanie o ramkę odpowiada dokładnie.
+        """
+        messages = self._ApiMessages([{"role": "user", "content": [
+            {"type": "attachment", "id": attachment_id},
+            {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
+        ]}])
+        base = {"messages": messages, "max_tokens": 300, "temperature": 0}
+        try:
+            response = self.ollama.ChatNoTools(
+                **base, extra_body={"think": False, "reasoning_effort": "none"})
+        except Exception:  # provider nie zna wyłączania thinkingu - jak w _RetryAfterTools
+            response = self.ollama.ChatNoTools(**base)
+        return _ParseBox(response.choices[0].message.content)
+
     def _RunPreparedWithScope(self, prepared: PreparedToolCall) -> str:
-        with use_tool_session(self.session_scope):
+        scope = self.session_scope
+        if scope and self.message_resolver is not None and prepared.spec.source == "builtin":
+            scope = {**scope, "locate_object": self.LocateObject}
+        with use_tool_session(scope):
             return self.tools.execute_prepared(prepared)
 
     def _ChatId(self) -> Optional[str]:
@@ -462,7 +544,7 @@ class AgentFlow:
         chat = getattr(self.ollama, "Chat", None)
         if not callable(chat):
             return None
-        messages = list(self._ApiMessages(self.context))
+        messages = self._PayloadMessages()
         # Nie wstawiamy pełnej błędnej odpowiedzi: zajmowałaby cenne tokeny
         # i często prowokowała model do dalszego rozpisywania JSON-a.
         messages.append(Contx.ContextHandle.Create(_TOOL_JSON_CORRECTION_NUDGE, role="system"))
@@ -481,7 +563,7 @@ class AgentFlow:
                 "Provider nie obsługuje ChatNoTools; nie można ponowić odpowiedzi po narzędziu."
             )
             return ""
-        messages = list(self._ApiMessages(self.context))
+        messages = self._PayloadMessages()
         messages.append(Contx.ContextHandle.Create(_TOOL_RETRY_NUDGE, role="system"))
         base = {"messages": messages, "max_tokens": self._MaxTokens()}
         try:
@@ -571,7 +653,9 @@ class AgentFlow:
                     except Exception:
                         pass
 
-    def _RunWithTimeout(self, function, *args) -> tuple[bool, str | None]:
+    def _RunWithTimeout(
+        self, function, *args, minimum: float = 0
+    ) -> tuple[bool, str | None]:
         """Uruchom narzędzie bez blokowania agenta na zawieszonym workerze.
 
         Wątek jest daemonem, a wynik po timeoucie jest celowo ignorowany.
@@ -596,7 +680,7 @@ class AgentFlow:
             else float(DEFAULT_TOOL_TIMEOUT)
         )
         try:
-            return results.get(timeout=timeout)
+            return results.get(timeout=max(timeout, minimum))
         except queue.Empty:
             return False, None
 
@@ -969,8 +1053,10 @@ class AgentFlow:
                 approval_id=approval_id,
                 decision=decision,
             )
+            asks_model = prepared.name == "crop_image" and prepared.arguments.get("object")
             completed, raw_result = self._RunWithTimeout(
-                self._RunPreparedWithScope, prepared
+                self._RunPreparedWithScope, prepared,
+                minimum=LOCATE_TIMEOUT if asks_model else 0,
             )
             if not completed or raw_result is None:
                 Logger.printWarning(
@@ -1019,6 +1105,8 @@ class AgentFlow:
         saw_tool_result = False
         empty_retry_done = False
         tool_json_retry_done = False
+        crop_retry_allowed = True  # #98: jedno ponowienie i tylko, gdy crop_image nie było wywołane
+        crop_retry_pending = False
         Contx.ContextHandle.Add(
             self.context,
             user_input,
@@ -1035,7 +1123,10 @@ class AgentFlow:
                 reserve_tokens=self.reserve_tokens,
             )
             # Budżet liczymy na referencjach (taniej), w payload trafia kopia z data URL.
-            api_messages = self._ApiMessages(self.context)
+            api_messages = self._PayloadMessages()
+            if crop_retry_pending:
+                api_messages.append(Contx.ContextHandle.Create(_CROP_RETRY_NUDGE, role="user"))
+                crop_retry_pending = False
 
             response = self.ollama.Chat(
                 messages=api_messages,
@@ -1088,6 +1179,14 @@ class AgentFlow:
                         answer,
                         role="assistant"
                     )
+                if (
+                    crop_retry_allowed
+                    and iteration + 1 < self.max_iterations
+                    and self._OnlyAnnouncedCrop(user_input, answer)
+                ):
+                    crop_retry_allowed, crop_retry_pending = False, True
+                    Logger.printWarning("Model tylko zapowiedział wycięcie; ponawiam.")
+                    continue
                 return answer
 
             calls = []
@@ -1105,6 +1204,7 @@ class AgentFlow:
                 message.model_dump(exclude_none=True)
             )
 
+            crop_retry_allowed = crop_retry_allowed and all(c["name"] != "crop_image" for c in calls)
             for _event in self._ExecuteToolCalls(calls, interactive=False):
                 if _event.get("type") == "tool_result":
                     saw_tool_result = True
@@ -1124,6 +1224,8 @@ class AgentFlow:
         empty_retry_done = False
         tool_json_retry_done = False
         tool_json_retry_pending = False
+        crop_retry_allowed = True  # #98: jak w Run
+        crop_retry_pending = False
         Contx.ContextHandle.Add(self.context, user_input, role="user")
         for iteration in range(self.max_iterations):
             Logger.printInfo(f"Agent iteration (stream): {iteration + 1}")
@@ -1141,12 +1243,15 @@ class AgentFlow:
             last_chunk = None
             finish_reason = None
             # #51: payload = kopia z data URL; self.context zostaje referencjami (ID).
-            api_messages = list(self._ApiMessages(self.context))
+            api_messages = self._PayloadMessages()
             if tool_json_retry_pending:
                 api_messages.append(
                     Contx.ContextHandle.Create(_TOOL_JSON_CORRECTION_NUDGE, role="system")
                 )
                 tool_json_retry_pending = False
+            if crop_retry_pending:
+                api_messages.append(Contx.ContextHandle.Create(_CROP_RETRY_NUDGE, role="user"))
+                crop_retry_pending = False
             try:
                 for chunk in self._ChatStreamWithWatchdog(
                     api_messages,
@@ -1268,6 +1373,7 @@ class AgentFlow:
                     }
                     for tc in tool_call_dicts
                 ]
+                crop_retry_allowed = crop_retry_allowed and all(c["name"] != "crop_image" for c in calls)
                 for event in self._ExecuteToolCalls(calls, interactive=as_events):
                     if event.get("type") == "tool_result":
                         saw_tool_result = True
@@ -1322,4 +1428,15 @@ class AgentFlow:
                 self._last_answer = answer
                 if answer.strip():
                     Contx.ContextHandle.Add(self.context, answer, role="assistant")
+                if (
+                    crop_retry_allowed
+                    and iteration + 1 < self.max_iterations
+                    and finish_reason != "length"
+                    and self._OnlyAnnouncedCrop(user_input, answer)
+                ):
+                    crop_retry_allowed, crop_retry_pending = False, True
+                    Logger.printWarning("Model tylko zapowiedział wycięcie; ponawiam.")
+                    # Zapowiedź zostaje na ekranie, a dalszy ciąg trafia pod nią.
+                    yield {"type": "token", "text": "\n\n"} if as_events else "\n\n"
+                    continue
                 return
