@@ -1,0 +1,5 @@
+# Headless + MCP transport and test dependencies; no desktop/audio download.
+-r requirements-api.txt
+mcp>=2.3,<3
+pytest>=8,<10
+httpx>=0.27,<1
