@@ -1,0 +1,48 @@
+{
+  "verification": "real_local_http_without_llm",
+  "model": null,
+  "status": [
+    {
+      "name": "http_demo",
+      "enabled": true,
+      "transport": "http",
+      "connected": true,
+      "tools": [
+        "echo",
+        "add"
+      ],
+      "risk": [
+        "external"
+      ],
+      "ask": [
+        "echo",
+        "add"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "tool": "echo",
+      "passed": true,
+      "response": {
+        "text": "HTTP działa",
+        "structured": {
+          "result": "HTTP działa"
+        }
+      },
+      "total_seconds": 0.051187
+    },
+    {
+      "tool": "add",
+      "passed": true,
+      "response": {
+        "text": "42",
+        "structured": {
+          "result": 42
+        }
+      },
+      "total_seconds": 0.011595
+    }
+  ],
+  "passed": true
+}

@@ -199,6 +199,7 @@ def _protected_tool_paths(
     mcp_config: str | None = None,
 ) -> list[Path]:
     """Files the agent must not modify even after an explicit approval."""
+    mcp_config = mcp_config or config.mcp_config
     mcp_path = Path(mcp_config).expanduser() if mcp_config else (
         settings_store.path.parent / DEFAULT_MCP_CONFIG_NAME
     )
@@ -440,7 +441,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
     provider_warning: str | None = None
     try:
         mcp_handle = build_mcp(tool_handle, settings_store,
-                               config_path=args.mcp_config, enabled=not args.no_mcp)
+                               config_path=args.mcp_config or config.mcp_config, enabled=not args.no_mcp)
         if args.cli or args.benchmark:
             try:
                 names = get_model_names(provider.GetModels())
@@ -569,7 +570,11 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
         return p
 
     primary = factory(settings_store.get())
+    mcp_handle = None
     try:
+        # Headless API opts in explicitly; ordinary API tests/startup stay offline.
+        if config.mcp_config is not None:
+            mcp_handle = build_mcp(tools, settings_store, config_path=str(config.mcp_config))
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
             endpoint, model = resolve_runtime_settings(settings)
@@ -596,8 +601,11 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
+                          mcp_clients=[mcp_handle] if mcp_handle is not None else [],
                           _api_key_state=api_key_state)
     except Exception:
+        if mcp_handle is not None:
+            mcp_handle.close()
         primary.close()
         interaction_broker.close()
         audit_log.close()
