@@ -49,6 +49,16 @@ def test_no_crop_and_absent_object():
     assert bench.evaluate(absent, [crop("s", [0, 0, 9, 9])], "s", (800, 400))["status"] == "false_crop"
 
 
+def test_object_not_found_by_tool_is_not_a_false_crop():
+    """Narzędzie samo zgłosiło brak obiektu (#98) - to poprawny wynik, nie fałszywy wycinek."""
+    absent = {**CASE, "box": None}
+    call = {"name": "crop_image", "arguments": {"attachment_id": "s", "object": "pies"},
+            "success": False, "error": "Nie znaleziono", "created_id": None}
+    assert bench.evaluate(absent, [call], "s", (800, 400))["status"] == "absent_no_crop"
+    found = {**call, "success": True, "created_id": "c", "box_px": [0, 0, 9, 9]}
+    assert bench.evaluate(absent, [found], "s", (800, 400))["status"] == "false_crop"
+
+
 def test_failed_normalized_crop_is_diagnosed():
     """Model podał skalę 0-1000; narzędzie odrzuciło, ale diagnostyka to wykrywa."""
     result = bench.evaluate(CASE, [crop("s", [250, 250, 500, 750], success=False)], "s", (800, 400))
@@ -132,3 +142,9 @@ def test_connection_error_is_not_reported_as_no_crop():
     result = run(FakeProvider(fail=True))
     assert result["status"] == "error"
     assert bench.summarize([result])["hit_rate"] is None
+
+
+def test_crop_with_lost_id_counts_for_the_image_chosen_by_the_tool():
+    call = {"name": "crop_image", "arguments": {"object": "pies"}, "success": True, "error": None,
+            "created_id": "c", "source_id": "a", "box_px": [200, 100, 400, 300]}
+    assert bench.final_crop([call], "a", (800, 400)) == ("c", [200, 100, 400, 300])
