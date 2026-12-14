@@ -55,6 +55,7 @@ class InteractionBroker:
         self._session_allows: set[tuple[str | None, str]] = set()
         self._cancelled_runs: set[str] = set()
         self._cancelled_chats: set[str] = set()
+        self._running_tools: dict[str, set[threading.Event]] = {}
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------
@@ -75,6 +76,7 @@ class InteractionBroker:
         source: str = "builtin",
         server: str | None = None,
         expires_in: float | None = None,
+        allow_session: bool = True,
     ) -> PendingInteraction:
         now = time.monotonic()
         pending = PendingInteraction(
@@ -88,6 +90,7 @@ class InteractionBroker:
                 "server": server,
                 "risk": list(risk),
                 "arguments": dict(arguments),
+                "allow_session": allow_session,
             },
             created_at=now,
             expires_at=now + (float(expires_in) if expires_in is not None else self.timeout),
@@ -95,6 +98,8 @@ class InteractionBroker:
             risk=tuple(risk),
         )
         with self._lock:
+            if run_id and any(event.is_set() for event in self._running_tools.get(run_id, ())):
+                pending.cancelled = True
             self._pending[pending.id] = pending
         return pending
 
@@ -173,6 +178,8 @@ class InteractionBroker:
             if now >= pending.expires_at:
                 pending.resolved = True
                 return ResolveResult(False, "expired", pending)
+            if decision == "allow_session" and not pending.payload.get("allow_session", True):
+                return ResolveResult(False, "invalid_decision", pending)
 
             pending.decision = decision
             pending.resolved = True
@@ -251,10 +258,24 @@ class InteractionBroker:
             return
         with self._lock:
             self._cancelled_runs.add(run_id)
+            for cancellation in self._running_tools.get(run_id, ()):
+                cancellation.set()
             for pending in self._pending.values():
                 if pending.run_id == run_id:
                     pending.cancelled = True
             self._forget_run_if_idle(run_id)
+
+    def register_tool_cancellation(self, run_id: str, cancellation: threading.Event) -> None:
+        with self._lock:
+            self._running_tools.setdefault(run_id, set()).add(cancellation)
+
+    def unregister_tool_cancellation(self, run_id: str, cancellation: threading.Event) -> None:
+        with self._lock:
+            events = self._running_tools.get(run_id)
+            if events is not None:
+                events.discard(cancellation)
+                if not events:
+                    self._running_tools.pop(run_id, None)
 
     def cancel_chat(self, chat_id: str) -> None:
         with self._lock:
@@ -265,6 +286,9 @@ class InteractionBroker:
 
     def cancel_all_pending(self) -> None:
         with self._lock:
+            for events in self._running_tools.values():
+                for cancellation in events:
+                    cancellation.set()
             for pending in self._pending.values():
                 pending.cancelled = True
             self._pending.clear()
@@ -287,6 +311,9 @@ class InteractionBroker:
 
     def close(self) -> None:
         with self._lock:
+            for events in self._running_tools.values():
+                for cancellation in events:
+                    cancellation.set()
             for pending in self._pending.values():
                 pending.cancelled = True
             self._pending.clear()
@@ -305,6 +332,7 @@ def public_approval_event(pending: PendingInteraction) -> dict[str, Any]:
         "server": payload.get("server"),
         "risk": list(payload.get("risk") or []),
         "arguments": dict(payload.get("arguments") or {}),
+        "allow_session": payload.get("allow_session", True),
         "expires_in": pending.expires_in,
     }
 

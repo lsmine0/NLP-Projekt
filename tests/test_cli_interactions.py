@@ -79,3 +79,24 @@ def test_cli_question_option_and_custom(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt="": "")
     app_main._cli_question(runtime, event)
     assert broker.poll(pending) == {"cancelled": True}
+
+
+def test_cli_outside_search_only_offers_one_time_approval(monkeypatch):
+    broker = InteractionBroker()
+    runtime = SimpleNamespace(interaction_broker=broker)
+    pending = broker.register_approval(
+        tool="search_in_files", risk=("read",), arguments={},
+        run_id="run", allow_session=False,
+    )
+    prompts = []
+    choices = iter(["2", "1"])
+
+    def choose(prompt):
+        prompts.append(prompt)
+        return next(choices)
+
+    monkeypatch.setattr("builtins.input", choose)
+    event = {"id": pending.id, "tool": "search_in_files", "allow_session": False}
+    assert app_main._cli_approval(runtime, event) == "allow_once"
+    assert all("w sesji" not in prompt for prompt in prompts)
+    assert not broker.session_allowed(None, "search_in_files")

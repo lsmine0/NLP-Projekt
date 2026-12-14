@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -12,6 +14,7 @@ from core.Interactions import InteractionBroker
 from handlers.ToolHandle import ToolHandle
 from tools.CodeTools import register_code_tools
 from tools.InteractionTools import register_interaction_tools
+from tools.ToolBuilder import build_tools
 
 
 def delta(content=None, fragments=None, reasoning=None):
@@ -230,6 +233,79 @@ def test_session_allow_skips_second_prompt(tmp_path):
     assert any(e["type"] == "approval_required" for e in first)
     assert not any(e["type"] == "approval_required" for e in second)
     assert [Path(call["path"]).name for call in calls] == ["a.txt", "b.txt"]
+
+
+def test_outside_literal_search_requires_new_approval_and_uses_requested_path(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside directory"
+    outside.mkdir()
+    target = outside / "note.txt"
+    target.write_text("outside needle here\n", encoding="utf-8")
+    tools = build_tools(
+        workspace_dir=workspace,
+        outside_read_policy="allow",
+        math=False, web=False, code=False, images=False,
+        interactions=False, peripherals=False,
+    )
+    broker = InteractionBroker(timeout=5)
+    agent = make_agent(tmp_path, tools, [], broker)
+    broker.allow_session(None, "search_in_files")
+    prompt = f'Znajdź w pliku "{target}" dokładny tekst `needle`'
+
+    for decision in ("allow_once", "deny"):
+        events = []
+        for event in agent.stream(prompt):
+            events.append(event)
+            if event["type"] == "approval_required":
+                assert Path(event["arguments"]["path"]) == target.resolve()
+                assert event["allow_session"] is False
+                assert not broker.resolve_approval(event["id"], "allow_session").ok
+                assert broker.resolve_approval(event["id"], decision).ok
+        assert sum(event["type"] == "approval_required" for event in events) == 1
+        output = "".join(event.get("text", "") for event in events if event["type"] == "token")
+        if decision == "allow_once":
+            assert f"{target.resolve()}:1" in output
+            assert "outside needle here" in output
+        else:
+            assert "outside needle here" not in output
+        assert not broker._running_tools
+
+
+def test_disconnect_stops_an_active_outside_search(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    tools = build_tools(
+        workspace_dir=workspace, outside_read_policy="allow",
+        math=False, web=False, code=False, images=False,
+        interactions=False, peripherals=False,
+    )
+    broker = InteractionBroker(timeout=5)
+    agent = make_agent(tmp_path, tools, [], broker)
+
+    def slow_walk(*args, **kwargs):
+        for _ in range(500):
+            time.sleep(0.01)
+            yield str(outside), [], []
+
+    monkeypatch.setattr("tools.FileTools.os.walk", slow_walk)
+    timer = None
+    start = time.monotonic()
+    events = []
+    for event in agent.stream(f'Znajdź w katalogu "{outside}" tekst `needle`'):
+        events.append(event)
+        if event["type"] == "approval_required":
+            assert broker.resolve_approval(event["id"], "allow_once").ok
+        if event["type"] == "tool_start":
+            timer = threading.Timer(0.05, broker.cancel_run, args=[agent.flow.run_id])
+            timer.start()
+    assert timer is not None
+    timer.join()
+    assert time.monotonic() - start < 2
+    assert any("nie zostało ukończone" in event.get("text", "") for event in events)
+    assert not broker._running_tools
 
 
 def test_approval_timeout_returns_denial(tmp_path):

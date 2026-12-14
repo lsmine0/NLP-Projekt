@@ -148,7 +148,10 @@ def _cli_approval(runtime: AppRuntime, event: dict) -> str:
     print("\033[33m╰──────────────────────────────────────────────╯\033[0m")
     while True:
         try:
-            choice = input("Zgoda: [1/a] raz  [2/s] w sesji  [3/d] odmów (domyślnie 3): ").strip().lower()
+            prompt = ("Zgoda: [1/a] raz  [3/d] odmów (domyślnie 3): "
+                      if event.get("allow_session") is False else
+                      "Zgoda: [1/a] raz  [2/s] w sesji  [3/d] odmów (domyślnie 3): ")
+            choice = input(prompt).strip().lower()
         except (EOFError, KeyboardInterrupt):
             choice = "3"
         decision = {
@@ -156,6 +159,9 @@ def _cli_approval(runtime: AppRuntime, event: dict) -> str:
             "2": "allow_session", "s": "allow_session",
             "3": "deny", "d": "deny",
         }.get(choice, "deny")
+        if decision == "allow_session" and event.get("allow_session") is False:
+            print("Ta zgoda może być udzielona tylko jednorazowo.")
+            continue
         broker = runtime.interaction_broker
         if broker is None:
             return decision
