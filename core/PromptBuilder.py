@@ -37,6 +37,25 @@ _TOOL_RULES = (
     "alternatywę.",
 )
 
+# #98: bez tej zasady lokalny model zgadywał piksele albo zapowiadał wycięcie i kończył turę
+# (DEFAULT_SYSTEM_PROMPT każe potwierdzać polecenia słowami „już się tym zajmuję”).
+# Nie wchodzi do stałego prompta: AgentFlow dokleja ją tylko, gdy w rozmowie są obrazy.
+CROP_RULE = (
+    "„Wytnij X” przy zdjęciu znaczy: wykadruj X. Od razu wywołaj `crop_image` z "
+    "object=X, bez współrzędnych - położenie znajdzie narzędzie. X przepisz w całości "
+    "słowami użytkownika, nie skracaj: „wytnij całego Y” to object=„cały Y”, nie „Y”. "
+    "Zacznij od wywołania narzędzia, nie od tekstu: żadnego „już się tym zajmuję” ani "
+    "zapowiedzi, napisz coś dopiero po wyniku. Jeśli X nie ma na zdjęciu, napisz to i "
+    "nic nie wycinaj."
+)
+
+# #98: osobne zapytanie o ramkę obiektu, bez prompta agenta i listy narzędzi.
+LOCATE_PROMPT = (
+    "Znajdź na obrazie: {description}. Podaj ramkę ciasno obejmującą cały obiekt jako "
+    'JSON: {{"bbox_2d": [x1, y1, x2, y2]}} w skali 0-1000. Jeśli obiektu nie ma, zwróć '
+    '{{"bbox_2d": null}}. Zwróć sam JSON.'
+)
+
 
 def _tool_names(tool_handle: ToolHandle | None) -> set[str]:
     """Nazwy narzędzi z rejestru - bez kopiowania opisów do prompta."""

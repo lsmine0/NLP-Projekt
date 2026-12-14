@@ -1,0 +1,2275 @@
+{
+  "generated_at": "2026-12-13T18:34:03+00:00",
+  "model": "qwen3.5:9b",
+  "repeats": 3,
+  "square": 1000,
+  "thresholds": {
+    "iou_hit": 0.5,
+    "coverage_full": 0.9
+  },
+  "results": [
+    {
+      "repeat": 1,
+      "id": "C01",
+      "image": "01_portret.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        306,
+        306,
+        694,
+        806
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowany fragment zdjęcia z twarzą:\n\n![Wykadrowana twarz](attachment://6cb0165202e247a4a0c1a4c1374cdb3d)",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "82a9aebeb64041728c1d41c331e45c82",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "6cb0165202e247a4a0c1a4c1374cdb3d",
+          "source_id": "82a9aebeb64041728c1d41c331e45c82",
+          "box_px": [
+            293,
+            284,
+            697,
+            805
+          ]
+        }
+      ],
+      "total_seconds": 4.48,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "6cb0165202e247a4a0c1a4c1374cdb3d",
+      "predicted_box": [
+        293.0,
+        284.0,
+        697.0,
+        805.0
+      ],
+      "iou": 0.918,
+      "coverage": 0.998,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C01",
+      "image": "01_portret.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        306,
+        306,
+        694,
+        806
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Zrobiłem kadrowanie zdjęcia z twarzą na środku – w wyniku otrzymałeś nowe zdjęcie o identyfikatorze: `5b53785d9bea4b35862ddb998d600235`.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "be43cf57958e4423a746fc5c0bf30d92",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "5b53785d9bea4b35862ddb998d600235",
+          "source_id": "be43cf57958e4423a746fc5c0bf30d92",
+          "box_px": [
+            293,
+            284,
+            697,
+            805
+          ]
+        }
+      ],
+      "total_seconds": 5.91,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "5b53785d9bea4b35862ddb998d600235",
+      "predicted_box": [
+        293.0,
+        284.0,
+        697.0,
+        805.0
+      ],
+      "iou": 0.918,
+      "coverage": 0.998,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C01",
+      "image": "01_portret.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        306,
+        306,
+        694,
+        806
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście. Przygotowałem dla Pani wydanie zdjęcia z twarzą:\n\n```mermaid\nsequenceDiagram\n    participant U as Użytkownik\n    agent A as Asystent\n    participant N as Narzędzie (crop_image)\n    \n    U->>agent A: Wyciąga polecenie \"Wytnij twarz\" na zdjęciu o id 228d6a0ca15843cbac1a2376b852cda3\n    \n    Note right of agent A: Identyfikuję obiekt \"twarz\" na obrazie.\n    \n    agent A->>N: Wzywam narzędzie crop_image z parametrami: attachment_id=228d6a0ca15843cbac1a2376b852cda3, object=\"twarz\"\n    \n    N-->>agent A: Zwracam nowy obiekty \"zdjecie-crop-293-284-697-805.jpg\" o wymiarach 404x521 px.\n    \n    agent A-->>U: Podałem użytkownikowi wynikowy obiekt z twarzą.\n```",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "228d6a0ca15843cbac1a2376b852cda3",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "a8ffb54de71a480991cb5157dbc08b9e",
+          "source_id": "228d6a0ca15843cbac1a2376b852cda3",
+          "box_px": [
+            293,
+            284,
+            697,
+            805
+          ]
+        }
+      ],
+      "total_seconds": 6.05,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "a8ffb54de71a480991cb5157dbc08b9e",
+      "predicted_box": [
+        293.0,
+        284.0,
+        697.0,
+        805.0
+      ],
+      "iou": 0.918,
+      "coverage": 0.998,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C02",
+      "image": "02_sylwetka.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        481,
+        160,
+        559,
+        259
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowane zdjęcie z twarzą.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "89f8720524964d809cf6b200002eea01",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "f11f1d386fee47c99b97feb1075c434b",
+          "source_id": "89f8720524964d809cf6b200002eea01",
+          "box_px": [
+            476,
+            173,
+            561,
+            250
+          ]
+        }
+      ],
+      "total_seconds": 4.09,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "f11f1d386fee47c99b97feb1075c434b",
+      "predicted_box": [
+        476.0,
+        173.0,
+        561.0,
+        250.0
+      ],
+      "iou": 0.727,
+      "coverage": 0.778,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 2,
+      "id": "C02",
+      "image": "02_sylwetka.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        481,
+        160,
+        559,
+        259
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Przygotowałem ciętny obrazek zawierający wykadrowaną twarz.\n\nTworzone zdjęcie jest teraz dostępne jako załącznik w tej wiadomości.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "53a660bdb2c646439db826478f69a2f5",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "f35e8bab031e432c82407cdbc92d1ed3",
+          "source_id": "53a660bdb2c646439db826478f69a2f5",
+          "box_px": [
+            476,
+            173,
+            561,
+            250
+          ]
+        }
+      ],
+      "total_seconds": 6.66,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "f35e8bab031e432c82407cdbc92d1ed3",
+      "predicted_box": [
+        476.0,
+        173.0,
+        561.0,
+        250.0
+      ],
+      "iou": 0.727,
+      "coverage": 0.778,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 3,
+      "id": "C02",
+      "image": "02_sylwetka.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        481,
+        160,
+        559,
+        259
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykroję teraz fragment z twarzą na zdjęciu. \n\nObraz o wykrójnej twarzy jest gotowy i znajduje się pod nazwą `zdjecie-crop-476-173-561-250.jpg`.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "e353ad9372c94c6ba39e3370016b5204",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "d7baabccf45044689cb641d94eea42e9",
+          "source_id": "e353ad9372c94c6ba39e3370016b5204",
+          "box_px": [
+            476,
+            173,
+            561,
+            250
+          ]
+        }
+      ],
+      "total_seconds": 4.31,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "d7baabccf45044689cb641d94eea42e9",
+      "predicted_box": [
+        476.0,
+        173.0,
+        561.0,
+        250.0
+      ],
+      "iou": 0.727,
+      "coverage": 0.778,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 1,
+      "id": "C03",
+      "image": "03_profil.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        253,
+        242,
+        453,
+        677
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Działam. Wykadruję Pana/Panią twarz i przygotuję nowy załącznik ze zdjęcia. Operacja się powiodła – gotowy obraz jest już dostępny w czacie.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "8dd495d0e0fb44df93cab3bdc398182f",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "a751d0429fd64d3c8f55a1ff17e8844b",
+          "source_id": "8dd495d0e0fb44df93cab3bdc398182f",
+          "box_px": [
+            253,
+            246,
+            448,
+            670
+          ]
+        }
+      ],
+      "total_seconds": 4.94,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "a751d0429fd64d3c8f55a1ff17e8844b",
+      "predicted_box": [
+        253.0,
+        246.0,
+        448.0,
+        670.0
+      ],
+      "iou": 0.95,
+      "coverage": 0.95,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C03",
+      "image": "03_profil.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        253,
+        242,
+        453,
+        677
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Zrobiłem to - teraz na dysku jest obraz `zdjecie-crop-253-246-448-670.jpg` zawierający wykadrowaną twarz.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "c9bc10469b2b490791fa4589d690fb27",
+            "object": "cała twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "9d9d407391ea4e03b68cd787e055504f",
+          "source_id": "c9bc10469b2b490791fa4589d690fb27",
+          "box_px": [
+            253,
+            246,
+            448,
+            670
+          ]
+        }
+      ],
+      "total_seconds": 5.05,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "9d9d407391ea4e03b68cd787e055504f",
+      "predicted_box": [
+        253.0,
+        246.0,
+        448.0,
+        670.0
+      ],
+      "iou": 0.95,
+      "coverage": 0.95,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C03",
+      "image": "03_profil.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        253,
+        242,
+        453,
+        677
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, pani proszę czekać – właśnie zajmuję się wycięciem twarzy z tego zdjęcia.Gotowe – twarz została pomyślnie wykadrowana z oryginalnego zdjęcia. \n\nPlik został zapisany jako `zdjecie-crop-253-246-448-670.jpg` i jest dostępny w czacie jako nowy załącznik (id: f7677ea966d245cfbc78765ed28d225e).\n\nJeśli Pani chce zobaczyć wykadrowany fragment, mogę go wyświetlić. Czy chciałaby Pani to zobaczyć?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "517786ddf25a489289a97a83ac090e4a",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "f7677ea966d245cfbc78765ed28d225e",
+          "source_id": "517786ddf25a489289a97a83ac090e4a",
+          "box_px": [
+            253,
+            246,
+            448,
+            670
+          ]
+        }
+      ],
+      "total_seconds": 8.22,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "f7677ea966d245cfbc78765ed28d225e",
+      "predicted_box": [
+        253.0,
+        246.0,
+        448.0,
+        670.0
+      ],
+      "iou": 0.95,
+      "coverage": 0.95,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C04",
+      "image": "04_okulary.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        362,
+        286,
+        581,
+        605
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Przesyłam Ci wykadrowaną fotografię z twarzą: zdjecie-crop-345-286-597-606.jpg.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "d3169e3f7a224fe5b5882aad31305f9e",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "e1557698fc6b47f28ba69a040d2bf0d9",
+          "source_id": "d3169e3f7a224fe5b5882aad31305f9e",
+          "box_px": [
+            345,
+            286,
+            597,
+            606
+          ]
+        }
+      ],
+      "total_seconds": 6.71,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "e1557698fc6b47f28ba69a040d2bf0d9",
+      "predicted_box": [
+        345.0,
+        286.0,
+        597.0,
+        606.0
+      ],
+      "iou": 0.866,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C04",
+      "image": "04_okulary.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        362,
+        286,
+        581,
+        605
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykadrująca zdjęcia została dokonana. Twarz znajduje się teraz na osobnym obrazie o rozmiarze 252x320 pikseli.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "2d06883a7da44ea4a2a534a92c4be3d8",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "0d24b29c18b44b16bef03db4c6b1c495",
+          "source_id": "2d06883a7da44ea4a2a534a92c4be3d8",
+          "box_px": [
+            345,
+            286,
+            597,
+            606
+          ]
+        }
+      ],
+      "total_seconds": 4.62,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "0d24b29c18b44b16bef03db4c6b1c495",
+      "predicted_box": [
+        345.0,
+        286.0,
+        597.0,
+        606.0
+      ],
+      "iou": 0.866,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C04",
+      "image": "04_okulary.jpg",
+      "prompt": "Wytnij twarz.",
+      "expected_box": [
+        362,
+        286,
+        581,
+        605
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykadrovana twarz znajduje się teraz jako nowy załącznik: „zdjecie-crop-345-286-597-606.jpg” o wymiarach 252x320 pikseli.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "890e2068478c41de838e00cb6a031b18",
+            "object": "twarz"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "b22ddb0bad4a45c9a38efa9395df096d",
+          "source_id": "890e2068478c41de838e00cb6a031b18",
+          "box_px": [
+            345,
+            286,
+            597,
+            606
+          ]
+        }
+      ],
+      "total_seconds": 5.2,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "b22ddb0bad4a45c9a38efa9395df096d",
+      "predicted_box": [
+        345.0,
+        286.0,
+        597.0,
+        606.0
+      ],
+      "iou": 0.866,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C05",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po lewej.",
+      "expected_box": [
+        438,
+        346,
+        524,
+        448
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Twarz osoby po lewej stronie została wydzielona i zapisana jako nowy plik obrazu o nazwie \"zdjecie-crop-436-357-518-440.jpg\".",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "ebf5a7c527b84089b56c4dfcf3a5542e",
+            "object": "twarz osoby po lewej"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "bd0a96820cb44c4084d30610f93e0646",
+          "source_id": "ebf5a7c527b84089b56c4dfcf3a5542e",
+          "box_px": [
+            436,
+            357,
+            518,
+            440
+          ]
+        }
+      ],
+      "total_seconds": 5.22,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "bd0a96820cb44c4084d30610f93e0646",
+      "predicted_box": [
+        436.0,
+        357.0,
+        518.0,
+        440.0
+      ],
+      "iou": 0.743,
+      "coverage": 0.757,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 2,
+      "id": "C05",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po lewej.",
+      "expected_box": [
+        438,
+        346,
+        524,
+        448
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowana twarz osoby po lewej stronie zdjęcia. Mam nadzieję, że jest to to, czego Pan/Pani potrzebował/a.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "6f76b9b6986f4dd89505603c9bd5a685",
+            "object": "twarz osoby po lewej stronie zdjęcia"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "1426c411ec6b4924a969ad94dd0c066a",
+          "source_id": "6f76b9b6986f4dd89505603c9bd5a685",
+          "box_px": [
+            436,
+            357,
+            519,
+            440
+          ]
+        }
+      ],
+      "total_seconds": 7.4,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "1426c411ec6b4924a969ad94dd0c066a",
+      "predicted_box": [
+        436.0,
+        357.0,
+        519.0,
+        440.0
+      ],
+      "iou": 0.752,
+      "coverage": 0.766,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 3,
+      "id": "C05",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po lewej.",
+      "expected_box": [
+        438,
+        346,
+        524,
+        448
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Przygotuję wycięcie twarzy osoby po lewej stronie zdjęcia.Twarz osoby po lewej stronie została pomyślnie wykadrowana. Otrzymany obrazek ma teraz wymiary 82x83 piksela i jest dostępny jako plik `zdjecie-crop-436-357-518-440.jpg`.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "d591d356a640469b82ab2110d0fed603",
+            "object": "twarz osoby po lewej"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "6afb82f9a1f547999b5b291dca0723ff",
+          "source_id": "d591d356a640469b82ab2110d0fed603",
+          "box_px": [
+            436,
+            357,
+            518,
+            440
+          ]
+        }
+      ],
+      "total_seconds": 6.37,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "6afb82f9a1f547999b5b291dca0723ff",
+      "predicted_box": [
+        436.0,
+        357.0,
+        518.0,
+        440.0
+      ],
+      "iou": 0.743,
+      "coverage": 0.757,
+      "first_attempt_iou_by_scale": null,
+      "status": "partial"
+    },
+    {
+      "repeat": 1,
+      "id": "C06",
+      "image": "06_pies.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": [
+        363,
+        263,
+        647,
+        875
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wycięty obraz z psem. Mam nadzieję, że spełnia Pan/Pani oczekiwania.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "ec3b776438ce46e7a7ed22d1ad10126e",
+            "object": "psa"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "72cab7d1631f49b1b01d0e4571d5e795",
+          "source_id": "ec3b776438ce46e7a7ed22d1ad10126e",
+          "box_px": [
+            364,
+            259,
+            650,
+            879
+          ]
+        }
+      ],
+      "total_seconds": 4.56,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "72cab7d1631f49b1b01d0e4571d5e795",
+      "predicted_box": [
+        364.0,
+        259.0,
+        650.0,
+        879.0
+      ],
+      "iou": 0.973,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C06",
+      "image": "06_pies.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": [
+        363,
+        263,
+        647,
+        875
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykadruję psa z załączonego zdjęcia.Dokonałem kadrowania psa ze zdjęcia. Mamy teraz wydzielony obraz przedstawiający psika siedzącego na kamiennej posadzce.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "47292abbb6a64b30bd8989cd5ceb6459",
+            "object": "psa"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "4332d51deb0a452b9a81d21b51d60b3d",
+          "source_id": "47292abbb6a64b30bd8989cd5ceb6459",
+          "box_px": [
+            364,
+            259,
+            650,
+            879
+          ]
+        }
+      ],
+      "total_seconds": 11.17,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "4332d51deb0a452b9a81d21b51d60b3d",
+      "predicted_box": [
+        364.0,
+        259.0,
+        650.0,
+        879.0
+      ],
+      "iou": 0.973,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C06",
+      "image": "06_pies.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": [
+        363,
+        263,
+        647,
+        875
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście. Podałem pana/prosiła już psika z podanego zdjęcia. Przygotowany plik ma teraz nową nazwę.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "3f80fa505dbb4b998cfb42e651974423",
+            "object": "psa"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "6d375ab427ab4fd7a8e2ca7c22766a6c",
+          "source_id": "3f80fa505dbb4b998cfb42e651974423",
+          "box_px": [
+            364,
+            259,
+            650,
+            879
+          ]
+        }
+      ],
+      "total_seconds": 9.09,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "6d375ab427ab4fd7a8e2ca7c22766a6c",
+      "predicted_box": [
+        364.0,
+        259.0,
+        650.0,
+        879.0
+      ],
+      "iou": 0.973,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C07",
+      "image": "07_pies_kot.jpg",
+      "prompt": "Wytnij kota.",
+      "expected_box": [
+        166,
+        527,
+        601,
+        893
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, Panie/Pani. Przyjemnie jest pracować przy tak uroczych zwierzętach. Wykadruję kota ze zdjęcia.Przyjemnie usłyszeć, że to Panu/Pani odpowiada. Uroczo, jak kotek przytula się do psa – taka przyjaźń między różnymi gatunkami jest prawdziwym cudem natury.\n\nWykadrowanie zostało zakończone. Zdjęcie z samym kotem znajduje się w załączniku. Proszę o sprawdzenie, czy efekt jest zgodny z oczekiwaniami.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "67e3318995754df8a4d58729b82f4cce",
+            "object": "kota"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "d3740e938fd0425c9bc8d709cf87a1e0",
+          "source_id": "67e3318995754df8a4d58729b82f4cce",
+          "box_px": [
+            165,
+            527,
+            603,
+            894
+          ]
+        }
+      ],
+      "total_seconds": 7.19,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "d3740e938fd0425c9bc8d709cf87a1e0",
+      "predicted_box": [
+        165.0,
+        527.0,
+        603.0,
+        894.0
+      ],
+      "iou": 0.99,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C07",
+      "image": "07_pies_kot.jpg",
+      "prompt": "Wytnij kota.",
+      "expected_box": [
+        166,
+        527,
+        601,
+        893
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykadruję całego kota ze zdjęcia.Oto wykadrowany obrazek z kotem. Plik został utworzony w czacie - jest to nowa wersja zdjęcia, zawierająca tylko kota.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "9079dc5c511e4bb191f764c30372bfd7",
+            "object": "cały kot"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "3f85e2a163c24270a05170658d84761b",
+          "source_id": "9079dc5c511e4bb191f764c30372bfd7",
+          "box_px": [
+            165,
+            527,
+            603,
+            894
+          ]
+        }
+      ],
+      "total_seconds": 4.14,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "3f85e2a163c24270a05170658d84761b",
+      "predicted_box": [
+        165.0,
+        527.0,
+        603.0,
+        894.0
+      ],
+      "iou": 0.99,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C07",
+      "image": "07_pies_kot.jpg",
+      "prompt": "Wytnij kota.",
+      "expected_box": [
+        166,
+        527,
+        601,
+        893
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wytnięcie kota zostało wykonane – oto wynikowa grafika z załączoną obok nim psów.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "674c318f59924fd2a3fb04e771a379fb",
+            "object": "kota"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "0df556b65efa4efe8155e5b526046b60",
+          "source_id": "674c318f59924fd2a3fb04e771a379fb",
+          "box_px": [
+            165,
+            527,
+            603,
+            894
+          ]
+        }
+      ],
+      "total_seconds": 4.35,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "0df556b65efa4efe8155e5b526046b60",
+      "predicted_box": [
+        165.0,
+        527.0,
+        603.0,
+        894.0
+      ],
+      "iou": 0.99,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C08",
+      "image": "08_kubki.jpg",
+      "prompt": "Wytnij czerwony kubek.",
+      "expected_box": [
+        409,
+        427,
+        589,
+        666
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście. Wykrojuje teraz zdjęcie zawierające jedynie czerwony kubek. Gotowy wynik jest już dostępny jako załącznik w tej wiadomości (id: 862e9456384a4f94935facc51f1e3145).",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "fd3120c85df1474dbf9dfe7a2b4b1001",
+            "object": "czerwony kubek"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "862e9456384a4f94935facc51f1e3145",
+          "source_id": "fd3120c85df1474dbf9dfe7a2b4b1001",
+          "box_px": [
+            408,
+            426,
+            590,
+            667
+          ]
+        }
+      ],
+      "total_seconds": 4.85,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "862e9456384a4f94935facc51f1e3145",
+      "predicted_box": [
+        408.0,
+        426.0,
+        590.0,
+        667.0
+      ],
+      "iou": 0.981,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C08",
+      "image": "08_kubki.jpg",
+      "prompt": "Wytnij czerwony kubek.",
+      "expected_box": [
+        409,
+        427,
+        589,
+        666
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. \n\nWykadrująłem czerwony kubek z załączonego zdjęcia. Oto wynikowa obrazek: ![zdjecie-crop-408-426-590-667.jpg](sandbox/attachments/d63bb8577023457dbc4bb78cd092bec8)",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "ec3329f049d34ad397ea119ce13e556c",
+            "object": "czerwony kubek"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "d63bb8577023457dbc4bb78cd092bec8",
+          "source_id": "ec3329f049d34ad397ea119ce13e556c",
+          "box_px": [
+            408,
+            426,
+            590,
+            667
+          ]
+        }
+      ],
+      "total_seconds": 7.9,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "d63bb8577023457dbc4bb78cd092bec8",
+      "predicted_box": [
+        408.0,
+        426.0,
+        590.0,
+        667.0
+      ],
+      "iou": 0.981,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C08",
+      "image": "08_kubki.jpg",
+      "prompt": "Wytnij czerwony kubek.",
+      "expected_box": [
+        409,
+        427,
+        589,
+        666
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, od razu wykadruję czerwony kubek ze zdjęcia.Zrobione. Czerwony kubek został wykrojony ze zdjęcia. Gotowy fragment znajduje się teraz jako nowy załącznik w czacie pod nazwą „zdjecie-crop-408-426-590-667.jpg”.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "3a566dd743e7486b902c19ba71e27756",
+            "object": "czerwony kubek"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "92e846ebf9974113b84d123c8df09376",
+          "source_id": "3a566dd743e7486b902c19ba71e27756",
+          "box_px": [
+            408,
+            426,
+            590,
+            667
+          ]
+        }
+      ],
+      "total_seconds": 4.23,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "92e846ebf9974113b84d123c8df09376",
+      "predicted_box": [
+        408.0,
+        426.0,
+        590.0,
+        667.0
+      ],
+      "iou": 0.981,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C09",
+      "image": "09_biurko.jpg",
+      "prompt": "Wytnij myszkę.",
+      "expected_box": [
+        566,
+        704,
+        727,
+        763
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, pomogę Ci wykadrować myszkę. Przeanalizuję obraz i przygotuję odpowiednie kadry.Myszka została pomyślnie wydzielona. Oto wynikowa, wykadrowana część zdjęcia:\n\n*   **Plik:** `zdjecie-crop-564-703-728-765.jpg`\n*   **Wymiary:** 164x62 piksele (obszar od koordynatów [564, 703] do [728, 765])\n\nGdzie chcesz teraz wykorzystać ten fragment?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "f0588213403645f3b89eff5d9695d8c7",
+            "object": "myszka"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "43f2eed06be24bc882d0c4cec4f9da45",
+          "source_id": "f0588213403645f3b89eff5d9695d8c7",
+          "box_px": [
+            564,
+            703,
+            728,
+            765
+          ]
+        }
+      ],
+      "total_seconds": 5.19,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "43f2eed06be24bc882d0c4cec4f9da45",
+      "predicted_box": [
+        564.0,
+        703.0,
+        728.0,
+        765.0
+      ],
+      "iou": 0.934,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C09",
+      "image": "09_biurko.jpg",
+      "prompt": "Wytnij myszkę.",
+      "expected_box": [
+        566,
+        704,
+        727,
+        763
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, niezwłocznie zajmuję się kadrowaniem obrazu z widokiem na myszkę.\n\nOto wykadrowane zdjęcie z myszką na podkładzie myszkowym. Czy Pan/Pani chciałby/a teraz podzielić się nim lub dokonać dalszych edycji?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "bf36d12f25ca45cbb2768ba98418629c",
+            "object": "myszka na podkładzie myszkowym"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "fa5786f94d374b0691d6b068d5ca5e15",
+          "source_id": "bf36d12f25ca45cbb2768ba98418629c",
+          "box_px": [
+            438,
+            675,
+            889,
+            832
+          ]
+        }
+      ],
+      "total_seconds": 5.93,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "fa5786f94d374b0691d6b068d5ca5e15",
+      "predicted_box": [
+        438.0,
+        675.0,
+        889.0,
+        832.0
+      ],
+      "iou": 0.134,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "miss"
+    },
+    {
+      "repeat": 3,
+      "id": "C09",
+      "image": "09_biurko.jpg",
+      "prompt": "Wytnij myszkę.",
+      "expected_box": [
+        566,
+        704,
+        727,
+        763
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Otrzymałem wynik narzędzia. Wykonałem prośbę o wykradnięcie myszki i nowy, przycięty obraz został utworzony jako załącznik. Odpowiem użytkownikowi, potwierdzając wykonanie czynności.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "ce8907b840154eb29e4fa1f0eb960394",
+            "object": "myszka"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "daa0106e215b43fb98a5c5f8aa5f1676",
+          "source_id": "ce8907b840154eb29e4fa1f0eb960394",
+          "box_px": [
+            564,
+            703,
+            728,
+            765
+          ]
+        }
+      ],
+      "total_seconds": 5.48,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "daa0106e215b43fb98a5c5f8aa5f1676",
+      "predicted_box": [
+        564.0,
+        703.0,
+        728.0,
+        765.0
+      ],
+      "iou": 0.934,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C10",
+      "image": "10_ulica.jpg",
+      "prompt": "Wytnij samochód.",
+      "expected_box": [
+        233,
+        458,
+        828,
+        661
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykrojoniony samochód z podanego zdjęcia. Nowa wersja pliku to „zdjecie-crop-231-457-826-661.jpg\". Czy chciałby Pan/Pani zobaczyć tę nową grafikę?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "15001882c6294abfacee0d1dbd55a378",
+            "object": "samochód"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "4140a054a71c486e89ce12165fa87dae",
+          "source_id": "15001882c6294abfacee0d1dbd55a378",
+          "box_px": [
+            231,
+            457,
+            826,
+            661
+          ]
+        }
+      ],
+      "total_seconds": 4.38,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "4140a054a71c486e89ce12165fa87dae",
+      "predicted_box": [
+        231.0,
+        457.0,
+        826.0,
+        661.0
+      ],
+      "iou": 0.988,
+      "coverage": 0.997,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C10",
+      "image": "10_ulica.jpg",
+      "prompt": "Wytnij samochód.",
+      "expected_box": [
+        233,
+        458,
+        828,
+        661
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Otrzymujesz zdjęcie z wyciętym na nim samochodem. Gotowe?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "452b9fb1d1c849cfb4ee8f35978490ee",
+            "object": "samochód"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "4545b688d1934bfc9bda200d81bb1834",
+          "source_id": "452b9fb1d1c849cfb4ee8f35978490ee",
+          "box_px": [
+            231,
+            457,
+            826,
+            661
+          ]
+        }
+      ],
+      "total_seconds": 3.73,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "4545b688d1934bfc9bda200d81bb1834",
+      "predicted_box": [
+        231.0,
+        457.0,
+        826.0,
+        661.0
+      ],
+      "iou": 0.988,
+      "coverage": 0.997,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C10",
+      "image": "10_ulica.jpg",
+      "prompt": "Wytnij samochód.",
+      "expected_box": [
+        233,
+        458,
+        828,
+        661
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto zdjęcie z wykadrowanym na nim samochodem.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "a37a468988b241f19d55a058b8aaf9f0",
+            "object": "samochód"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "e3ee28dc66ed40cdacf61a9aa659a5ba",
+          "source_id": "a37a468988b241f19d55a058b8aaf9f0",
+          "box_px": [
+            231,
+            457,
+            826,
+            661
+          ]
+        }
+      ],
+      "total_seconds": 5.05,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "e3ee28dc66ed40cdacf61a9aa659a5ba",
+      "predicted_box": [
+        231.0,
+        457.0,
+        826.0,
+        661.0
+      ],
+      "iou": 0.988,
+      "coverage": 0.997,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C11",
+      "image": "11_znak.jpg",
+      "prompt": "Wytnij żółty znak ze strzałką.",
+      "expected_box": [
+        756,
+        447,
+        841,
+        533
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Panie/Pani, już wykonałem cięcie żółtego znaku ze strzałką. Nowy obraz znajduje się pod id: 96e7e8a7f8af4279946cb7f1bbd098f0.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "cadb740ae3f743b4b171373f7a44e1d9",
+            "object": "żółty znak ze strzałką"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "96e7e8a7f8af4279946cb7f1bbd098f0",
+          "source_id": "cadb740ae3f743b4b171373f7a44e1d9",
+          "box_px": [
+            756,
+            448,
+            839,
+            532
+          ]
+        }
+      ],
+      "total_seconds": 5.23,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "96e7e8a7f8af4279946cb7f1bbd098f0",
+      "predicted_box": [
+        756.0,
+        448.0,
+        839.0,
+        532.0
+      ],
+      "iou": 0.954,
+      "coverage": 0.954,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C11",
+      "image": "11_znak.jpg",
+      "prompt": "Wytnij żółty znak ze strzałką.",
+      "expected_box": [
+        756,
+        447,
+        841,
+        533
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, wykadruję żółty znak drogowy z zakrętem. Proces zajmie chwilę, ponieważ muszę najpierw zlokalizować odpowiedni obiekt na zdjęciu.Sukces! Wykadrowałem żółty znak drogowy z zakrętem. Otrzymaliśmy nowy obraz o rozmiarze 83x84 piksela, który pokazuje ten znak wraz z tabliczką prędkości „45\" pod nim. Proszę, przejrzyj wykadrowany fragment na dalsze analizy lub ewentualne kolejne instrukcje.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "8052a29cd11e4f35bc8270b54b86f164",
+            "object": "żółty znak ze strzałką"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "be018051054947d09c71d8d363341319",
+          "source_id": "8052a29cd11e4f35bc8270b54b86f164",
+          "box_px": [
+            756,
+            448,
+            839,
+            532
+          ]
+        }
+      ],
+      "total_seconds": 5.91,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "be018051054947d09c71d8d363341319",
+      "predicted_box": [
+        756.0,
+        448.0,
+        839.0,
+        532.0
+      ],
+      "iou": 0.954,
+      "coverage": 0.954,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C11",
+      "image": "11_znak.jpg",
+      "prompt": "Wytnij żółty znak ze strzałką.",
+      "expected_box": [
+        756,
+        447,
+        841,
+        533
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Zrobiłem to – już wykreśliłem żółty znak z drogowskazem zakrętem. To jest jego obrazek, gotowy do dalszej obsługi.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "6d557700a37f4213848a3a11bce662f2",
+            "object": "żółty znak ze strzałką zakrętu z tabliczką 45 MPH"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "83ebf20174f04135bd64db4064347b67",
+          "source_id": "6d557700a37f4213848a3a11bce662f2",
+          "box_px": [
+            754,
+            446,
+            839,
+            750
+          ]
+        }
+      ],
+      "total_seconds": 4.94,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "83ebf20174f04135bd64db4064347b67",
+      "predicted_box": [
+        754.0,
+        446.0,
+        839.0,
+        750.0
+      ],
+      "iou": 0.274,
+      "coverage": 0.976,
+      "first_attempt_iou_by_scale": null,
+      "status": "miss"
+    },
+    {
+      "repeat": 1,
+      "id": "C12",
+      "image": "12_duze.jpg",
+      "prompt": "Wytnij kobietę.",
+      "expected_box": [
+        309,
+        505,
+        438,
+        778
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowane zdjęcie pani. Jest to obraz o wymiarach 136x275 pikseli.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "2dd5f8ad49784fe4ab2b84564d2d6b39",
+            "object": "kobieta"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "4ac13beba4d84f44a6773bf429efa7b8",
+          "source_id": "2dd5f8ad49784fe4ab2b84564d2d6b39",
+          "box_px": [
+            304,
+            506,
+            440,
+            781
+          ]
+        }
+      ],
+      "total_seconds": 4.94,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "4ac13beba4d84f44a6773bf429efa7b8",
+      "predicted_box": [
+        304.0,
+        506.0,
+        440.0,
+        781.0
+      ],
+      "iou": 0.935,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C12",
+      "image": "12_duze.jpg",
+      "prompt": "Wytnij kobietę.",
+      "expected_box": [
+        309,
+        505,
+        438,
+        778
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście. Zdjęcie zostało już wykadrowane i przedstawia kobietę stojącą obok mężczyzny na wózku inwalidzkim. Nowe zdjęcie znajduje się w czacie, ma ID: 197a9af2bb5b488995bf43b21aa84f65.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "cb95ffd72b9d4e7b98e1759d223d2aa3",
+            "object": "kobieta"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "197a9af2bb5b488995bf43b21aa84f65",
+          "source_id": "cb95ffd72b9d4e7b98e1759d223d2aa3",
+          "box_px": [
+            304,
+            506,
+            440,
+            781
+          ]
+        }
+      ],
+      "total_seconds": 4.84,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "197a9af2bb5b488995bf43b21aa84f65",
+      "predicted_box": [
+        304.0,
+        506.0,
+        440.0,
+        781.0
+      ],
+      "iou": 0.935,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C12",
+      "image": "12_duze.jpg",
+      "prompt": "Wytnij kobietę.",
+      "expected_box": [
+        309,
+        505,
+        438,
+        778
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykadrowałem zdjęcie z kobietą. Oto nowy plik: zdjecie-crop-304-506-440-781.jpg.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "37877a402ce9419a8f463e958130e4d5",
+            "object": "kobieta"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "4ba1d80ffcf94c619e8c9b839697f624",
+          "source_id": "37877a402ce9419a8f463e958130e4d5",
+          "box_px": [
+            304,
+            506,
+            440,
+            781
+          ]
+        }
+      ],
+      "total_seconds": 3.92,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "4ba1d80ffcf94c619e8c9b839697f624",
+      "predicted_box": [
+        304.0,
+        506.0,
+        440.0,
+        781.0
+      ],
+      "iou": 0.935,
+      "coverage": 0.996,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C13",
+      "image": "13_pionowe.jpg",
+      "prompt": "Wytnij rowerzystę razem z rowerem.",
+      "expected_box": [
+        357,
+        554,
+        491,
+        802
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Rowerzysta z rowerem został pomyślnie wykadrowany. Nowy obraz został zapisany jako `zdjecie-c39eeb6631774c19bd18f8a63303c833-crop-359-554-487-806.jpg`.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "c39eeb6631774c19bd18f8a63303c833",
+            "object": "rowerzysta z rowerem"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "340b58a7043640c286a32f91adfb5e0e",
+          "source_id": "c39eeb6631774c19bd18f8a63303c833",
+          "box_px": [
+            359,
+            554,
+            487,
+            806
+          ]
+        }
+      ],
+      "total_seconds": 5.3,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "340b58a7043640c286a32f91adfb5e0e",
+      "predicted_box": [
+        359.0,
+        554.0,
+        487.0,
+        806.0
+      ],
+      "iou": 0.941,
+      "coverage": 0.955,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C13",
+      "image": "13_pionowe.jpg",
+      "prompt": "Wytnij rowerzystę razem z rowerem.",
+      "expected_box": [
+        357,
+        554,
+        491,
+        802
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, przygotuję wykrój dla pana/prosiła obrazka ze zdjęciem.Wykonałem wykrój zgodnie z prośbą. Przygotowałem dla pana/prosiła obrazek zawierający tylko rowerzystę wraz z rowerem, który teraz ma około 128x252 piksela w rozmiarze. Czy to jest dokładnie to, czego szukał? Jeśli chciałby pan/inna osoba inacje wykroić obraz – podajmy prośbę i spróbuję ponownie.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "4f0d78a1f42e44ed9ffd6fea8832f8de",
+            "object": "cały rowerzysta z rowerem"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "d12bbeb9d2cc48ba90c36dbec56979ca",
+          "source_id": "4f0d78a1f42e44ed9ffd6fea8832f8de",
+          "box_px": [
+            359,
+            554,
+            487,
+            806
+          ]
+        }
+      ],
+      "total_seconds": 6.7,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "d12bbeb9d2cc48ba90c36dbec56979ca",
+      "predicted_box": [
+        359.0,
+        554.0,
+        487.0,
+        806.0
+      ],
+      "iou": 0.941,
+      "coverage": 0.955,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 3,
+      "id": "C13",
+      "image": "13_pionowe.jpg",
+      "prompt": "Wytnij rowerzystę razem z rowerem.",
+      "expected_box": [
+        357,
+        554,
+        491,
+        802
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Szanowny Panie/Pani, oto wykadrowane zdjęcie przedstawiające rowerzystę wraz z rowerem.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "c8c69d37ba4e417f92edfcd27b404c51",
+            "object": "rowerzysta z rowerem"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "9160dff0487c430c9f46cfa544fe5828",
+          "source_id": "c8c69d37ba4e417f92edfcd27b404c51",
+          "box_px": [
+            359,
+            554,
+            487,
+            806
+          ]
+        }
+      ],
+      "total_seconds": 4.74,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "9160dff0487c430c9f46cfa544fe5828",
+      "predicted_box": [
+        359.0,
+        554.0,
+        487.0,
+        806.0
+      ],
+      "iou": 0.941,
+      "coverage": 0.955,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 1,
+      "id": "C14",
+      "image": "14_brak.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": null,
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Przepraszam, Panie/Pani, ale na tym zdjęciu nie widzę psa. Znajduje się tam wspaniały widok na górę Fuji oraz żółte kwiaty, ale żadnego zwierzęcia. Może chodziło o inne zdjęcie?",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "8ac516b1134847a78faa116fe612e9f9",
+            "object": "cały pies"
+          },
+          "success": false,
+          "error": "Nie znaleziono na obrazie: cały pies. Nic nie wycięto.",
+          "created_id": null,
+          "source_id": null,
+          "box_px": null
+        }
+      ],
+      "total_seconds": 3.88,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 1,
+      "created_id": null,
+      "predicted_box": null,
+      "iou": null,
+      "coverage": null,
+      "first_attempt_iou_by_scale": null,
+      "status": "absent_no_crop"
+    },
+    {
+      "repeat": 2,
+      "id": "C14",
+      "image": "14_brak.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": null,
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Pani/Panie, w wykadrowanej zawartości nie widzę psa. Wytnięty fragment to mały obszar z prawej dolnej krawędzi zdjęcia (koło 879-900 px od lewej, 663-675 px od góry), który najprawdopodobniej przedstawia ziemię lub bardzo cienki pask materiału. Proszę podać dokładniejsze miejsce, na którym znajduje się pies, aby można go było prawidłowo wykadrować.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "0efbca38fa474ebc87a5e5fbd3f3e760",
+            "object": "psa"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "24bed0b9352b4d47936f77c2ddcf0fab",
+          "source_id": "0efbca38fa474ebc87a5e5fbd3f3e760",
+          "box_px": [
+            879,
+            663,
+            900,
+            675
+          ]
+        }
+      ],
+      "total_seconds": 4.59,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "24bed0b9352b4d47936f77c2ddcf0fab",
+      "predicted_box": [
+        879.0,
+        663.0,
+        900.0,
+        675.0
+      ],
+      "iou": null,
+      "coverage": null,
+      "first_attempt_iou_by_scale": null,
+      "status": "false_crop"
+    },
+    {
+      "repeat": 3,
+      "id": "C14",
+      "image": "14_brak.jpg",
+      "prompt": "Wytnij psa.",
+      "expected_box": null,
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Wykonuję wykadrowanie prośby. Jednak po uwżereniem zdjęcia nie widzę tam żadnego psa – obraz przedstawia górę Fuji, kwiaty i trawy. Czy chodziło o coś innego? Jeśli tak, proszę doprecyzuj co dokładnie ma być wykadrowane (np. „góra\", „kwiaty\", „horyzont\").",
+      "events": [],
+      "calls": [],
+      "total_seconds": 3.0,
+      "crop_attempts": 0,
+      "failed_crop_attempts": 0,
+      "created_id": null,
+      "predicted_box": null,
+      "iou": null,
+      "coverage": null,
+      "first_attempt_iou_by_scale": null,
+      "status": "absent_no_crop"
+    },
+    {
+      "repeat": 1,
+      "id": "C15",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po prawej.",
+      "expected_box": [
+        799,
+        322,
+        867,
+        442
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowany fragment zdjęcia z twarzą osoby po prawej stronie.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "30acb2cee3e94b94946fbef84f079d40",
+            "object": "twarz osoby po prawej"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "72929a5bc42b4e428a094ad5a766f2fe",
+          "source_id": "30acb2cee3e94b94946fbef84f079d40",
+          "box_px": [
+            795,
+            324,
+            869,
+            442
+          ]
+        }
+      ],
+      "total_seconds": 4.68,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "72929a5bc42b4e428a094ad5a766f2fe",
+      "predicted_box": [
+        795.0,
+        324.0,
+        869.0,
+        442.0
+      ],
+      "iou": 0.905,
+      "coverage": 0.983,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    },
+    {
+      "repeat": 2,
+      "id": "C15",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po prawej.",
+      "expected_box": [
+        799,
+        322,
+        867,
+        442
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oto wykadrowane zdjęcie przedstawiające twarz osoby po prawej:\n\n![osoba po prawej](attachment://84984821d6bd443bbb316d00fe465c9a.jpg)",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "5cd3726725e044b3bcf2b65ae6a9adc0",
+            "object": "osoba po prawej"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "84984821d6bd443bbb316d00fe465c9a",
+          "source_id": "5cd3726725e044b3bcf2b65ae6a9adc0",
+          "box_px": [
+            713,
+            304,
+            995,
+            832
+          ]
+        }
+      ],
+      "total_seconds": 4.12,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "84984821d6bd443bbb316d00fe465c9a",
+      "predicted_box": [
+        713.0,
+        304.0,
+        995.0,
+        832.0
+      ],
+      "iou": 0.055,
+      "coverage": 1.0,
+      "first_attempt_iou_by_scale": null,
+      "status": "miss"
+    },
+    {
+      "repeat": 3,
+      "id": "C15",
+      "image": "05_grupa.jpg",
+      "prompt": "Wytnij twarz osoby po prawej.",
+      "expected_box": [
+        799,
+        322,
+        867,
+        442
+      ],
+      "sent_size": [
+        1000,
+        1000
+      ],
+      "response": "Oczywiście, już się tym zajmuję. Wykroiłem twarz osoby siedzącej po prawej stronie zdjęcia. Gotowy do pobrania fragment znajduje się teraz jako osobne załączenie.",
+      "events": [],
+      "calls": [
+        {
+          "name": "crop_image",
+          "arguments": {
+            "attachment_id": "593edd5bf17c4136b1f005a9ddb015a1",
+            "object": "całą twarz osoby po prawej"
+          },
+          "success": true,
+          "error": null,
+          "created_id": "e991ac73c3524256b00ea5092847438f",
+          "source_id": "593edd5bf17c4136b1f005a9ddb015a1",
+          "box_px": [
+            795,
+            324,
+            869,
+            442
+          ]
+        }
+      ],
+      "total_seconds": 5.38,
+      "crop_attempts": 1,
+      "failed_crop_attempts": 0,
+      "created_id": "e991ac73c3524256b00ea5092847438f",
+      "predicted_box": [
+        795.0,
+        324.0,
+        869.0,
+        442.0
+      ],
+      "iou": 0.905,
+      "coverage": 0.983,
+      "first_attempt_iou_by_scale": null,
+      "status": "hit"
+    }
+  ],
+  "summary": {
+    "runs": 45,
+    "statuses": {
+      "absent_no_crop": 2,
+      "false_crop": 1,
+      "hit": 33,
+      "miss": 3,
+      "partial": 6
+    },
+    "hit_rate": 0.929,
+    "whole_object_rate": 0.786,
+    "mean_iou": 0.859,
+    "absent_no_crop": "2/3",
+    "mean_first_attempt_iou_by_scale": null,
+    "mean_seconds": 5.4
+  }
+}

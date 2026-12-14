@@ -1,8 +1,8 @@
 """Testy wycinania obiektów na podstawie opisu (#85).
 
 Każde zdjęcie przechodzi przez tego samego agenta co w aplikacji (create_agent, pełny
-zestaw narzędzi, domyślny prompt). Użytkownik podaje tylko opis obiektu; współrzędne
-wybiera model. Wynik crop_image porównujemy z ręczną ramką wzorcową (IoU).
+zestaw narzędzi, domyślny prompt). Użytkownik podaje tylko opis obiektu; ramkę
+wybiera model (od #98 w osobnym zapytaniu, crop_image(object=...)). Wynik crop_image porównujemy z ręczną ramką wzorcową (IoU).
 
 Jedyna różnica względem GUI: crop_image i resize_image mają zgodę z góry. Pozostałe
 narzędzia wymagające zgody są odrzucane, bo nikt nie może jej udzielić.
@@ -91,7 +91,9 @@ def tool_calls(context):
             success = bool(payload.get("success")) and result.get("success", True) is True
             calls.append({"name": function["name"], "arguments": arguments, "success": success,
                           "error": payload.get("error") or result.get("error"),
-                          "created_id": result.get("id") if success else None})
+                          "created_id": result.get("id") if success else None,
+                          "source_id": result.get("source_attachment_id") if success else None,
+                          "box_px": result.get("box_px") if success else None})
     return calls
 
 
@@ -118,14 +120,16 @@ def final_crop(calls, source_id, size):
         arguments = call["arguments"]
         if not call["success"] or not isinstance(arguments, dict):
             continue
-        parent = known.get(str(arguments.get("attachment_id", "")).strip())
+        # Narzędzie mogło samo wybrać zdjęcie, gdy model zgubił ID (#98).
+        parent = known.get(call.get("source_id") or str(arguments.get("attachment_id", "")).strip())
         if parent is None:
             continue
         region, (width, height) = parent
         if call["name"] == "resize_image":
             known[call["created_id"]] = (region, (int(float(arguments["width"])), int(float(arguments["height"]))))
         elif call["name"] == "crop_image":
-            x0, y0, x1, y1 = crop_numbers(call)
+            # Od #98 ramkę może ustalić narzędzie (object=...); wtedy zgłasza ją w box_px.
+            x0, y0, x1, y1 = call.get("box_px") or crop_numbers(call)
             sx, sy = (region[2] - region[0]) / width, (region[3] - region[1]) / height
             box = (region[0] + x0 * sx, region[1] + y0 * sy, region[0] + x1 * sx, region[1] + y1 * sy)
             known[call["created_id"]] = (box, (int(x1 - x0), int(y1 - y0)))
@@ -141,8 +145,10 @@ def evaluate(case, calls, source_id, sent_size):
               "created_id": created_id, "predicted_box": box, "iou": None, "coverage": None,
               "first_attempt_iou_by_scale": None}
     if case["box"] is None:
-        # Nieudana próba cropa też znaczy, że model "zobaczył" nieistniejący obiekt.
-        result["status"] = "false_crop" if crops else "absent_no_crop"
+        # Nieudana próba z własnymi współrzędnymi też znaczy, że model "zobaczył" nieistniejący
+        # obiekt. Nieudane object=... to przeciwnie: narzędzie poprawnie zgłosiło jego brak (#98).
+        false = any(call["success"] or crop_numbers(call) for call in crops)
+        result["status"] = "false_crop" if false else "absent_no_crop"
         return result
     first = next((c for c in crops if crop_numbers(c)
                   and str(c["arguments"].get("attachment_id", "")).strip() == source_id), None)

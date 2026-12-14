@@ -315,6 +315,13 @@ Kody błędów: `404` dla nieznanego ID, `409` dla już rozstrzygniętego, `410`
 
 Serwer MCP może mieć `risk` (domyślnie `["external"]`) oraz `tools.ask`. Narzędzia z `tools.ask` są rejestrowane, ale wymagają zgody; `tools.deny` nadal blokuje rejestrację.
 
+Obsługiwane transporty: dotychczasowe `stdio` oraz `http` / `streamable-http`
+(Streamable HTTP, endpoint np. `/mcp`). Przykład lokalny:
+`config/mcp_http.example.json`. Oba transporty mogą występować w jednym pliku.
+Instrukcja, uwierzytelnianie i ograniczenia: [HTTP MCP](docs/HTTP_MCP.md).
+API headless włącza MCP jawnie przez `NLP_MCP_CONFIG=/ścieżka/do/mcp.json`;
+bez tej zmiennej nadal uruchamia się bez MCP.
+
 ### Wstrzykiwanie zależności i testy
 
 `ModelProvider` jest strukturalnym interfejsem metod konsumowanych przez `AgentFlow`. Obecny `OllamaHandler` realizuje ten kontrakt i udostępnia `close()`. `create_provider` buduje adapter z konfiguracją czasu i klucza. `AgentFlow`/`OllamaAgent` przyjmują `provider`; domyślna ścieżka dla dotychczasowych wywołań używa fabryki zamiast tworzenia konkretnego handlera wewnątrz flow. Runtime dostarcza fabrykę osobnych providerów dla sesji agenta, aby rozmowy nie nadpisywały sobie wyboru modelu. Każdy korzysta z tego samego rejestru narzędzi co jego flow.

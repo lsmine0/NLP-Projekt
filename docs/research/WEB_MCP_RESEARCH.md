@@ -4,6 +4,12 @@
 **Repozytorium:** `lsmine0/NLP-Projekt`, `main` na commicie `055a015e100bc5ea85577fe2ba112ac2a1f4228b`.  
 **Zakres zadania:** [Issue #82](https://github.com/lsmine0/NLP-Projekt/issues/82) — rozpoznanie dostępnych integracji, funkcji i ograniczeń.
 
+**Aktualizacja #94 (13 grudnia 2026):** poniższa analiza opisuje historyczny stan
+z 6 grudnia. Implementacja Streamable HTTP jest opisana w
+[HTTP_MCP.md](../HTTP_MCP.md), a jej lokalna weryfikacja w
+[HTTP_MCP_VALIDATION.md](../../reports/HTTP_MCP_VALIDATION.md).
+Pełny OAuth nadal wymaga osobnego rozszerzenia.
+
 ## 1. Wynik analizy
 
 Jarvis może korzystać z aplikacji webowych przez ich serwery MCP lub przez MCP obsługujące przeglądarkę. Najkrótsza droga dla obecnego projektu to **GitHub MCP uruchamiany lokalnie przez stdio, z ograniczeniem do odczytu Issue**. Następny kandydat to **Notion przez most mcp-remote**, jeśli zespół ma konto i dokumenty do demonstracji. Linear jest alternatywą z udokumentowanym endpointem tylko do odczytu. Są to rekomendacje na podstawie dokumentacji i kodu, nie wyniki połączeń z tymi usługami.
