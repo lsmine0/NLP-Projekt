@@ -159,6 +159,35 @@ Dodatkowo narzędzia plikowe nie mogą odczytywać ani zmieniać `data/settings.
 
 To nie jest pełna izolacja systemowa: `run_python` nadal wykonuje kod w podprocesie (z oczyszczonym środowiskiem z typowych sekretów) i nie zastępuje sandboxa OS. `allow_session` dla odczytu działa per narzędzie, nie per katalog.
 
+### Dokładne wyszukiwanie tekstu w plikach
+
+`search_in_files` wyszukuje dosłowny tekst w plikach — bez embeddingów,
+parafraz i zależności od Ollamy. Wystarczy podać fragment tekstu; katalog jest
+domyślnie ustawiony na workspace, a opcjonalną ścieżką względną można ograniczyć
+wyszukiwanie, np. do `tests`. Można też wskazać bezwzględną ścieżkę pliku lub
+katalogu poza projektem albo dysk `C:`; ścieżki ze spacjami ujmij w cudzysłów.
+Każde wyszukiwanie poza workspace wymaga osobnej zgody, również przy polityce
+`allow`; polityka `deny` nadal blokuje dostęp. Wyniki zawierają ścieżkę pliku, numer wiersza i
+treść pasującego wiersza.
+
+Gdy prośba o wyszukiwanie zawiera cytowany tekst albo jednoznaczny identyfikator
+(np. `NLP_OUTSIDE_READ_POLICY`), agent wykonuje to wyszukiwanie bezpośrednio,
+bez polegania na wyborze narzędzia przez model. Odpowiedź jest składana z
+dokładnych trafień, więc model nie dopisuje interpretacji ani nie zmienia cytatu.
+
+Pytania o fakty z kodu, konfiguracji lub dokumentacji projektu również kierują
+agenta do `search_in_files`. Przy pytaniu opisowym model wybiera krótkie terminy
+do wyszukania, ale nadal jest to wyszukiwanie dosłowne — synonimy i parafrazy
+nie zostaną dopasowane automatycznie. Jeśli nie ma trafień, podaj dokładny
+identyfikator lub fragment tekstu.
+
+Wyszukiwanie pomija katalogi generowane/vendorowe, systemowe katalogi Windows,
+dowiązania i punkty reparse, chronione pliki, nieobsługiwane rozszerzenia i pliki większe niż 2 MiB.
+Obsługiwane są typowe rozszerzenia tekstowe; wynik jest ograniczony do 100
+trafień. Błędy odczytu pliku są zwracane jako pominięte pliki, zamiast przerywać
+całe wyszukiwanie. Obowiązuje limit czasu narzędzia; w razie jego osiągnięcia
+wyniki są oznaczone jako niepełne. Skanowanie dysku może trwać dłużej niż limit.
+
 ### Narzędzia peryferyjne (jasność, screenshot, głośność, druk)
 
 Grupa `peripherals` jest domyślnie włączona w `build_tools`. Wszystkie zależności opcjonalne są importowane leniwie — brak pakietu nie blokuje startu aplikacji, tylko daje czytelny błąd z podpowiedzią.

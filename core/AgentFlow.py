@@ -22,7 +22,8 @@ import re
 import threading
 import time
 import uuid
-from typing import Callable, Optional
+from pathlib import Path, PureWindowsPath
+from typing import Any, Callable, Optional
 
 DEFAULT_TOOL_CHARS = 2000
 MAX_CREATED_ATTACHMENTS = 4  # #70: limit obrazów z jednego wywołania narzędzia w zdarzeniu GUI
@@ -31,6 +32,165 @@ LOCATE_TIMEOUT = 60  # #98: crop_image(object=...) czeka na odpowiedź modelu, n
 DEFAULT_RESERVE_TOKENS = 8000
 DEFAULT_RESPONSE_TIMEOUT = 300.0
 DEFAULT_STREAM_IDLE_TIMEOUT = 30.0
+
+_SEARCH_QUERY_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "by", "co", "czy", "do", "dla",
+    "from", "gdzie", "how", "i", "in", "is", "it", "jak", "jaka", "jaki",
+    "jakie", "które", "który", "która", "na", "of", "or", "oraz", "the",
+    "to", "w", "what", "which", "with", "z", "za", "że",
+}
+_SEARCH_QUERY_SUFFIXES = (
+    "ami", "ach", "owej", "owego", "owych", "owie", "owa", "owe", "owy",
+    "ów", "om", "em", "ie", "i", "y", "a", "u", "ę", "ą", "s",
+)
+
+
+def _is_file_content_search_request(user_input) -> bool:
+    if not isinstance(user_input, str):
+        return False
+
+    text = user_input.casefold()
+    if "search_in_files" in text:
+        return True
+
+    has_search_action = re.search(
+        r"\b(?:znajdź|znajdz|szuk\w*|wyszuk\w*|przeszuk\w*|"
+        r"search\w*|find|locate|grep)\b",
+        text,
+    )
+    has_file_scope = re.search(
+        r"\b(?:plik\w*|projek\w*|repo\w*|readme|file\w*|project\w*|repository|"
+        r"katalog\w*|folder\w*|directory|dysk\w*|drive)\b",
+        text,
+    )
+    has_content_term = re.search(
+        r"\b(?:tekst\w*|text\w*|treść|tresc|zawartość|zawartosc|fraz\w*|phrase\w*|"
+        r"ciąg|ciag|string|literal\w*|exact\w*|dokładn\w*|dokladn\w*|"
+        r"zawier\w*|contain\w*|występuj\w*|wystepuj\w*|occur\w*|"
+        r"wartość|wartosc|value|linia|wiersz|line|dopasow\w*|wynik\w*)\b",
+        text,
+    )
+    has_quoted_literal = re.search(
+        r"`[^`\r\n]+`|\"[^\"\r\n]+\"|'[^'\r\n]+'", user_input
+    )
+    has_literal = (
+        has_quoted_literal
+        or re.search(
+            r"(?<![A-Za-z0-9])_?[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b",
+            user_input,
+        )
+    )
+
+    has_filename = re.search(r"\b[\w.-]+\.[A-Za-z0-9]{1,6}\b", text)
+    if has_search_action and has_filename and not has_content_term:
+        return False
+    if has_search_action and (has_content_term or (has_literal and has_file_scope)):
+        return True
+
+    is_factual_question = re.search(
+        r"^\s*(?:(?:w\s+(?:którym|której|jakim|jakiej))|"
+        r"jak|jaki|jaka|jakie|który|która|które|gdzie|co|"
+        r"which|what|where|how)\b",
+        text,
+    )
+    is_project_fact = re.search(
+        r"\b(?:zmienn\w*|ustaw\w*|konfigur\w*|parametr\w*|limit\w*|"
+        r"timeout\w*|token\w*|narzęd\w*|narzedz\w*|dozwol\w*|"
+        r"katalog\w*|folder\w*|zapis\w*|wyszuk\w*|szuk\w*|"
+        r"dopasow\w*|plik\w*|readme|projek\w*|repo\w*|kod\w*|"
+        r"funkcj\w*|klas\w*)\b",
+        text,
+    )
+    return bool(is_factual_question and is_project_fact) or bool(
+        has_file_scope and has_literal
+    )
+
+
+def _extract_literal_search_query(user_input) -> Optional[str]:
+    if not isinstance(user_input, str):
+        return None
+    for pattern in (r"`([^`\r\n]+)`", r'"([^"\r\n]+)"', r"'([^'\r\n]+)'"):
+        for match in re.finditer(pattern, user_input):
+            value = match.group(1).strip()
+            if value and not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+                return value
+
+    filenames = {
+        stem
+        for stem in re.findall(r"\b([\w.-]+)\.[A-Za-z0-9]{1,6}\b", user_input)
+    }
+    identifiers = [
+        value
+        for value in re.findall(
+            r"(?<![A-Za-z0-9])_?[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b",
+            user_input,
+        )
+        if value not in filenames
+    ]
+    return identifiers[0] if len(identifiers) == 1 else None
+
+
+def _extract_literal_search_path(user_input: str, query: str) -> Optional[str]:
+    quoted = re.findall(r'["`\']([^"`\'\r\n]+)["`\']', user_input)
+    paths = [
+        value.strip() for value in quoted
+        if value.strip() != query and (
+            Path(value.strip()).is_absolute()
+            or PureWindowsPath(value.strip()).is_absolute()
+        )
+    ]
+    without_quotes = re.sub(r'["`\'][^"`\'\r\n]+["`\']', '""', user_input)
+    for match in re.finditer(r'(?<![\w:/\\])(?:[A-Za-z]:[\\/]|/)[^\s"\'`<>|]*', without_quotes):
+        remainder = without_quotes[match.end():]
+        next_word = re.match(r"\s+([^\s,;.!?\"'`]+)", remainder)
+        if next_word and not re.fullmatch(
+            r"(?:w|z|i|na|do|dla|oraz|który\w*|ktory\w*|gdzie|"
+            r"tekst\w*|fraz\w*|zawier\w*|szuk\w*|znajdź|znajdz|"
+            r"wyszuk\w*|przeszuk\w*|dokładn\w*|dokladn\w*|"
+            r"in|with|for|and|containing|text|find|search)",
+            next_word.group(1), re.I,
+        ):
+            raise ValueError("Ścieżki ze spacjami ujmij w cudzysłów.")
+        paths.append(match.group())
+    if not paths:
+        drive = re.search(r"\b([A-Za-z]):(?=\s|$|[.,;])", user_input, re.I)
+        if drive:
+            return drive.group(1).upper() + ":\\"
+        relative = re.search(
+            r'\b(?:w|in)\s+(?:pliku|katalogu|folderze|file|directory|folder)\s+'
+            r'["`\']?([^\s"`\',;]+)',
+            user_input, re.I,
+        )
+        if relative and relative.group(1) != query:
+            return relative.group(1)
+        return None
+    if len(paths) != 1:
+        raise ValueError("Podaj jedną ścieżkę przeszukiwania.")
+    return paths[0].rstrip(".,;")
+
+
+def _markdown_code_span(text: str) -> str:
+    backticks = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (backticks + 1)
+    return f"{fence} {text} {fence}"
+
+
+def _literal_search_fallback_terms(*texts: str) -> list[str]:
+    candidates: dict[str, None] = {}
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        for word in re.findall(r"[^\W_]+", text.casefold()):
+            if len(word) < 4 or word in _SEARCH_QUERY_STOP_WORDS:
+                continue
+            term = word
+            for suffix in _SEARCH_QUERY_SUFFIXES:
+                if term.endswith(suffix) and len(term) - len(suffix) >= 4:
+                    term = term[:-len(suffix)]
+                    break
+            if len(term) >= 4 and term not in _SEARCH_QUERY_STOP_WORDS:
+                candidates.setdefault(term, None)
+    return sorted(candidates, key=len)[:5]
 
 
 class StreamTimeoutError(RuntimeError):
@@ -200,6 +360,9 @@ class AgentFlow:
 
         self._token_ratio = 1.0
         self._last_answer: Optional[str] = None
+        self._last_search_result: Optional[str] = None
+        self._last_search_query = ""
+        self._last_search_path: Optional[str] = None
         self._total_tool_calls_count = 0
 
         # #51 (obrazy/załączniki):
@@ -252,6 +415,76 @@ class AgentFlow:
 
     def _MaxTokens(self) -> int:
         return self.max_response_tokens or self.reserve_tokens
+
+    def _SearchToolConfig(
+        self, user_input
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+        if not _is_file_content_search_request(user_input):
+            return None
+        for tool in self.tools.get_tools_list():
+            function = tool.get("function")
+            if isinstance(function, dict) and function.get("name") == "search_in_files":
+                return [tool], {
+                    "type": "function",
+                    "function": {"name": "search_in_files"},
+                }
+        return None
+
+    def _CreateLiteralSearchCall(self, query: str, path: str | None = None) -> dict:
+        call_id = f"call_{uuid.uuid4().hex}"
+        arguments = {"text": query}
+        if path is not None:
+            arguments["path"] = path
+        Contx.ContextHandle.Append(
+            self.context,
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": "search_in_files",
+                        "arguments": json.dumps(arguments, ensure_ascii=False),
+                    },
+                }],
+            },
+        )
+        return {"id": call_id, "name": "search_in_files", "args": arguments}
+
+    @staticmethod
+    def _SearchResultHasNoMatches(raw_result: str | None) -> bool:
+        try:
+            response = json.loads(raw_result)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(response, dict) or not response.get("success"):
+            return False
+        result = response.get("result")
+        matches = result.get("matches") if isinstance(result, dict) else None
+        return isinstance(matches, list) and not matches and not result.get("truncated")
+
+    def _RetrySearchWithLiteralTerms(
+        self,
+        user_input,
+        search_tool_config,
+        *,
+        interactive: bool,
+    ):
+        if not search_tool_config or not self._SearchResultHasNoMatches(
+            self._last_search_result
+        ):
+            return
+
+        initial_query = self._last_search_query
+        for term in _literal_search_fallback_terms(user_input, initial_query):
+            if term.casefold() == initial_query.casefold():
+                continue
+            call = self._CreateLiteralSearchCall(term, self._last_search_path)
+            for event in self._ExecuteToolCalls([call], interactive=interactive):
+                yield event
+            if not self._SearchResultHasNoMatches(self._last_search_result):
+                return
 
     def _PreservePartialAnswer(self, answer: str) -> bool:
         """Zapisz widoczną część odpowiedzi po timeoucie/urwanym strumieniu.
@@ -337,65 +570,80 @@ class AgentFlow:
         with use_tool_session(self.session_scope):
             return self.tools.execute_tool(name, args)
 
-    def _CanCropImages(self) -> bool:
-        """Czy w rozmowie są obrazy, a agent ma narzędzie `crop_image` (#98)."""
-        get_spec = getattr(self.tools, "get_tool_spec", None)
-        has_images = any(
-            isinstance(part, dict) and part.get("type") == "attachment"
-            for message in self.context if isinstance(message.get("content"), list)
-            for part in message["content"]
+
+def _CanCropImages(self) -> bool:
+    """Czy w rozmowie są obrazy, a agent ma narzędzie `crop_image` (#98)."""
+    get_spec = getattr(self.tools, "get_tool_spec", None)
+    has_images = any(
+        isinstance(part, dict) and part.get("type") == "attachment"
+        for message in self.context if isinstance(message.get("content"), list)
+        for part in message["content"]
+    )
+    return bool(has_images and callable(get_spec) and get_spec("crop_image"))
+
+
+def _OnlyAnnouncedCrop(self, user_input, answer: str) -> bool:
+    """Użytkownik prosił o wycięcie, a model skończył na zapowiedzi (#98)."""
+    if isinstance(user_input, list):
+        user_input = " ".join(
+            str(part.get("text", "")) for part in user_input if isinstance(part, dict)
         )
-        return bool(has_images and callable(get_spec) and get_spec("crop_image"))
+    text = self._VisibleText(answer)
+    return (
+        0 < len(text) <= _CROP_ANNOUNCEMENT_MAX_CHARS
+        and bool(_CROP_REQUEST_RE.search(user_input or ""))
+        and not _CROP_REFUSAL_RE.search(text)
+        and self._CanCropImages()
+    )
 
-    def _OnlyAnnouncedCrop(self, user_input, answer: str) -> bool:
-        """Użytkownik prosił o wycięcie, a model skończył na zapowiedzi (#98)."""
-        if isinstance(user_input, list):
-            user_input = " ".join(
-                str(part.get("text", "")) for part in user_input if isinstance(part, dict)
-            )
-        text = self._VisibleText(answer)
-        return (
-            0 < len(text) <= _CROP_ANNOUNCEMENT_MAX_CHARS
-            and bool(_CROP_REQUEST_RE.search(user_input or ""))
-            and not _CROP_REFUSAL_RE.search(text)
-            and self._CanCropImages()
+
+def _PayloadMessages(self) -> list:
+    """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98)."""
+    messages = list(self.context)
+    if self._CanCropImages():
+        if messages[0].get("role") == "system":
+            messages[0] = {
+                **messages[0],
+                "content": f"{messages[0]['content']}\n\n{CROP_RULE}"
+            }
+        else:
+            messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
+    return list(self._ApiMessages(messages))
+
+
+def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
+    """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98)."""
+    messages = self._ApiMessages([{"role": "user", "content": [
+        {"type": "attachment", "id": attachment_id},
+        {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
+    ]}])
+    base = {"messages": messages, "max_tokens": 300, "temperature": 0}
+    try:
+        response = self.ollama.ChatNoTools(
+            **base, extra_body={"think": False, "reasoning_effort": "none"})
+    except Exception:
+        response = self.ollama.ChatNoTools(**base)
+    return _ParseBox(response.choices[0].message.content)
+
+
+def _RunPreparedWithScope(self, prepared: PreparedToolCall, cancel: threading.Event) -> str:
+    scope = self.session_scope
+
+    # Obsługa lokalizowania obiektów na potrzeby crop_image (#98).
+    if scope and self.message_resolver is not None and prepared.spec.source == "builtin":
+        scope = {**scope, "locate_object": self.LocateObject}
+
+    # Obsługa anulowania i timeoutu wyszukiwania plików.
+    if prepared.name == "search_in_files":
+        scope = dict(scope or {})
+        scope["_search_cancel"] = cancel
+        timeout = float(self.tool_timeout or DEFAULT_TOOL_TIMEOUT)
+        scope["_search_deadline"] = (
+            time.monotonic() + timeout - min(0.1, timeout * 0.1)
         )
 
-    def _PayloadMessages(self) -> list:
-        """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98).
+    # Zachowaj tutaj dotychczasową dalszą część metody.
 
-        Zasada trafia tylko do kopii, więc rozmowy bez obrazów nie płacą za nią tokenami.
-        """
-        messages = list(self.context)
-        if self._CanCropImages():
-            if messages[0].get("role") == "system":
-                messages[0] = {**messages[0], "content": f"{messages[0]['content']}\n\n{CROP_RULE}"}
-            else:
-                messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
-        return list(self._ApiMessages(messages))
-
-    def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
-        """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98).
-
-        Pytamy ten sam model, ale bez historii, prompta agenta i narzędzi: w środku
-        rozmowy zgadywał współrzędne, a na samo pytanie o ramkę odpowiada dokładnie.
-        """
-        messages = self._ApiMessages([{"role": "user", "content": [
-            {"type": "attachment", "id": attachment_id},
-            {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
-        ]}])
-        base = {"messages": messages, "max_tokens": 300, "temperature": 0}
-        try:
-            response = self.ollama.ChatNoTools(
-                **base, extra_body={"think": False, "reasoning_effort": "none"})
-        except Exception:  # provider nie zna wyłączania thinkingu - jak w _RetryAfterTools
-            response = self.ollama.ChatNoTools(**base)
-        return _ParseBox(response.choices[0].message.content)
-
-    def _RunPreparedWithScope(self, prepared: PreparedToolCall) -> str:
-        scope = self.session_scope
-        if scope and self.message_resolver is not None and prepared.spec.source == "builtin":
-            scope = {**scope, "locate_object": self.LocateObject}
         with use_tool_session(scope):
             return self.tools.execute_prepared(prepared)
 
@@ -455,6 +703,14 @@ class AgentFlow:
         return created
 
     def _AddToolResult(self, call: dict, raw_result: str) -> None:
+        if call.get("name") == "search_in_files":
+            self._last_search_result = raw_result
+            args = call.get("args")
+            query = args.get("text") if isinstance(args, dict) else None
+            self._last_search_query = query if isinstance(query, str) else ""
+            path = args.get("path") if isinstance(args, dict) else None
+            self._last_search_path = path if isinstance(path, str) else None
+
         budget = max(1, int(getattr(self, "tool_chars", DEFAULT_TOOL_CHARS)))
         result, truncated = Contx.ContextHandle.TruncateJson(
             raw_result, budget // 4
@@ -467,6 +723,63 @@ class AgentFlow:
         Contx.ContextHandle.Add(
             self.context, result, role="tool", tool_call_id=call["id"]
         )
+
+    @staticmethod
+    def _FormatLiteralSearchResult(raw_result: str, query: str) -> Optional[str]:
+        try:
+            response = json.loads(raw_result)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(response, dict):
+            return None
+        if not response.get("success"):
+            error = response.get("error") or "Nieznany błąd narzędzia."
+            return f"Wyszukiwanie nie powiodło się: {_markdown_code_span(str(error))}"
+
+        result = response.get("result")
+        if not isinstance(result, dict):
+            return None
+
+        matches = result.get("matches")
+        if not isinstance(matches, list):
+            return None
+        searched_files = result.get("searched_files_count", 0)
+        if not matches:
+            answer = (
+                f"Brak dokładnych dopasowań dla {query!r} "
+                f"(liczba przeszukanych plików: {searched_files})."
+            )
+            skipped = result.get("skipped_files_count", 0)
+            if skipped:
+                answer += f" Pominięto plików: {skipped}."
+            if result.get("truncated"):
+                answer += " Wyszukiwanie nie zostało ukończone; wyniki są niepełne."
+            return answer
+
+        lines = [f"Dokładne trafienia dla {query!r}:"]
+        for match in matches[:20]:
+            if not isinstance(match, dict):
+                return None
+            path = match.get("path")
+            line_number = match.get("line_number")
+            line = match.get("line")
+            if (
+                not isinstance(path, str)
+                or isinstance(line_number, bool)
+                or not isinstance(line_number, int)
+                or not isinstance(line, str)
+            ):
+                return None
+            lines.extend((f"- {_markdown_code_span(f'{path}:{line_number}')}", f"  {line}"))
+
+        remaining = len(matches) - 20
+        if remaining > 0:
+            lines.append(f"... oraz {remaining} dalszych trafień.")
+        if result.get("truncated"):
+            lines.append("Wyniki są ograniczone; mogą istnieć dalsze trafienia.")
+        if result.get("skipped_files_count", 0):
+            lines.append(f"Pominięto plików lub katalogów: {result['skipped_files_count']}.")
+        return "\n".join(lines)
 
     @staticmethod
     def _ToolSucceeded(raw_result: str) -> bool:
@@ -653,9 +966,11 @@ class AgentFlow:
                     except Exception:
                         pass
 
-    def _RunWithTimeout(
-        self, function, *args, minimum: float = 0
-    ) -> tuple[bool, str | None]:
+
+def _RunWithTimeout(
+    self, function, *args, cancellation=None, minimum: float = 0
+) -> tuple[bool, str | None]:
+
         """Uruchom narzędzie bez blokowania agenta na zawieszonym workerze.
 
         Wątek jest daemonem, a wynik po timeoucie jest celowo ignorowany.
@@ -682,6 +997,8 @@ class AgentFlow:
         try:
             return results.get(timeout=max(timeout, minimum))
         except queue.Empty:
+            if cancellation is not None:
+                cancellation.set()
             return False, None
 
     def _AuditDecision(
@@ -966,6 +1283,12 @@ class AgentFlow:
             approval_id: str | None = None
             decision = "allow"
             decision_reason = "policy"
+            cancellation = threading.Event()
+            cancellation_broker = (
+                self.interaction_broker if prepared.approval_once_only and interactive else None
+            )
+            if cancellation_broker is not None:
+                cancellation_broker.register_tool_cancellation(self.run_id, cancellation)
 
             if prepared.requires_approval:
                 if not interactive or self.interaction_broker is None:
@@ -985,7 +1308,8 @@ class AgentFlow:
                     continue
 
                 chat_id = self._ChatId()
-                if self.interaction_broker.session_allowed(chat_id, prepared.name):
+                if (not prepared.approval_once_only
+                        and self.interaction_broker.session_allowed(chat_id, prepared.name)):
                     decision = "allow_session"
                     decision_reason = "session"
                 else:
@@ -997,6 +1321,7 @@ class AgentFlow:
                         run_id=self.run_id,
                         source=prepared.spec.source,
                         server=prepared.spec.server,
+                        allow_session=not prepared.approval_once_only,
                     )
                     approval_id = pending.id
                     Logger.printInfo(
@@ -1028,6 +1353,8 @@ class AgentFlow:
                             **self._ToolFields(prepared),
                         }
                         self._AddToolResult(call, raw_result)
+                        if cancellation_broker is not None:
+                            cancellation_broker.unregister_tool_cancellation(self.run_id, cancellation)
                         continue
                     decision = terminal
                     decision_reason = "user" if terminal == "allow_once" else "user_session"
@@ -1053,18 +1380,30 @@ class AgentFlow:
                 approval_id=approval_id,
                 decision=decision,
             )
-            asks_model = prepared.name == "crop_image" and prepared.arguments.get("object")
-            completed, raw_result = self._RunWithTimeout(
-                self._RunPreparedWithScope, prepared,
-                minimum=LOCATE_TIMEOUT if asks_model else 0,
-            )
+
+asks_model = prepared.name == "crop_image" and prepared.arguments.get("object")
+
+try:
+    completed, raw_result = self._RunWithTimeout(
+        self._RunPreparedWithScope,
+        prepared,
+        cancellation,
+        cancellation=cancellation,
+        minimum=LOCATE_TIMEOUT if asks_model else 0,
+    )
+finally:
+    if cancellation_broker is not None:
+        cancellation_broker.unregister_tool_cancellation(
+            self.run_id, cancellation
+        )
+
             if not completed or raw_result is None:
                 Logger.printWarning(
-                    f"Tool '{call['name']}' timed out after {DEFAULT_TOOL_TIMEOUT}s"
+                    f"Tool '{call['name']}' timed out after {self.tool_timeout}s"
                 )
                 raw_result = json.dumps({
                     "success": False,
-                    "error": f"Tool '{call['name']}' timed out after {DEFAULT_TOOL_TIMEOUT}s",
+                    "error": f"Tool '{call['name']}' timed out after {self.tool_timeout}s",
                     "result": None,
                 }, ensure_ascii=False)
             duration_ms = int((time.monotonic() - started) * 1000)
@@ -1105,13 +1444,45 @@ class AgentFlow:
         saw_tool_result = False
         empty_retry_done = False
         tool_json_retry_done = False
-        crop_retry_allowed = True  # #98: jedno ponowienie i tylko, gdy crop_image nie było wywołane
-        crop_retry_pending = False
+
+self._last_search_result = None
+self._last_search_query = ""
+self._last_search_path = None
+search_tool_config = self._SearchToolConfig(user_input)
+
+crop_retry_allowed = True  # #98: jedno ponowienie i tylko, gdy crop_image nie było wywołane
+crop_retry_pending = False
+
         Contx.ContextHandle.Add(
             self.context,
             user_input,
             role="user"
         )
+
+        literal_query = (
+            _extract_literal_search_query(user_input)
+            if search_tool_config
+            else None
+        )
+        if literal_query is not None:
+            try:
+                path = _extract_literal_search_path(user_input, literal_query)
+            except ValueError as error:
+                answer = str(error)
+                self._last_answer = answer
+                Contx.ContextHandle.Add(self.context, answer, role="assistant")
+                return answer
+            call = self._CreateLiteralSearchCall(literal_query, path)
+            for _event in self._ExecuteToolCalls([call], interactive=False):
+                pass
+            if self._last_search_result is not None:
+                answer = self._FormatLiteralSearchResult(
+                    self._last_search_result, self._last_search_query
+                )
+                if answer is not None:
+                    self._last_answer = answer
+                    Contx.ContextHandle.Add(self.context, answer, role="assistant")
+                    return answer
 
         for iteration in range(self.max_iterations):
             Logger.printInfo(f"Agent iteration: {iteration + 1}")
@@ -1128,10 +1499,14 @@ class AgentFlow:
                 api_messages.append(Contx.ContextHandle.Create(_CROP_RETRY_NUDGE, role="user"))
                 crop_retry_pending = False
 
-            response = self.ollama.Chat(
-                messages=api_messages,
-                max_tokens=self._MaxTokens(),
-            )
+            chat_kwargs = {
+                "messages": api_messages,
+                "max_tokens": self._MaxTokens(),
+            }
+            if iteration == 0 and search_tool_config:
+                chat_kwargs["tools"], chat_kwargs["tool_choice"] = search_tool_config
+                chat_kwargs["thinking"] = False
+            response = self.ollama.Chat(**chat_kwargs)
             # Kalibracja ratio po referencjach, nie po megabajtach base64 (#51).
             self._CalibrateTokens(self.context, response)
 
@@ -1208,6 +1583,21 @@ class AgentFlow:
             for _event in self._ExecuteToolCalls(calls, interactive=False):
                 if _event.get("type") == "tool_result":
                     saw_tool_result = True
+            if search_tool_config and literal_query is None:
+                for _event in self._RetrySearchWithLiteralTerms(
+                    user_input,
+                    search_tool_config,
+                    interactive=False,
+                ):
+                    pass
+            if search_tool_config and self._last_search_result is not None:
+                answer = self._FormatLiteralSearchResult(
+                    self._last_search_result, self._last_search_query
+                )
+                if answer is not None:
+                    self._last_answer = answer
+                    Contx.ContextHandle.Add(self.context, answer, role="assistant")
+                    return answer
             if self._tool_limit_reached:
                 return self._last_answer or ""
 
@@ -1224,9 +1614,49 @@ class AgentFlow:
         empty_retry_done = False
         tool_json_retry_done = False
         tool_json_retry_pending = False
-        crop_retry_allowed = True  # #98: jak w Run
-        crop_retry_pending = False
+
+self._last_search_result = None
+self._last_search_query = ""
+self._last_search_path = None
+search_tool_config = self._SearchToolConfig(user_input)
+
+crop_retry_allowed = True  # #98: jak w Run
+crop_retry_pending = False
+
         Contx.ContextHandle.Add(self.context, user_input, role="user")
+        literal_query = (
+            _extract_literal_search_query(user_input)
+            if search_tool_config
+            else None
+        )
+        if literal_query is not None:
+            try:
+                path = _extract_literal_search_path(user_input, literal_query)
+            except ValueError as error:
+                answer = str(error)
+                self._last_answer = answer
+                Contx.ContextHandle.Add(self.context, answer, role="assistant")
+                yield {"type": "token", "text": answer} if as_events else answer
+                return
+            call = self._CreateLiteralSearchCall(literal_query, path)
+            for event in self._ExecuteToolCalls([call], interactive=as_events):
+                if as_events:
+                    yield event
+            if self._last_search_result is not None:
+                direct_answer = self._FormatLiteralSearchResult(
+                    self._last_search_result, self._last_search_query
+                )
+                if direct_answer is not None:
+                    self._last_answer = direct_answer
+                    Contx.ContextHandle.Add(
+                        self.context, direct_answer, role="assistant"
+                    )
+                    if as_events:
+                        yield {"type": "token", "text": direct_answer}
+                    else:
+                        yield direct_answer
+                    return
+
         for iteration in range(self.max_iterations):
             Logger.printInfo(f"Agent iteration (stream): {iteration + 1}")
             self.ollama.EnsureContextBudget(
@@ -1253,11 +1683,14 @@ class AgentFlow:
                 api_messages.append(Contx.ContextHandle.Create(_CROP_RETRY_NUDGE, role="user"))
                 crop_retry_pending = False
             try:
-                for chunk in self._ChatStreamWithWatchdog(
-                    api_messages,
-                    max_tokens=self._MaxTokens(),
-                    auto_budget=False,
-                ):
+                stream_kwargs = {
+                    "max_tokens": self._MaxTokens(),
+                    "auto_budget": False,
+                }
+                if iteration == 0 and search_tool_config:
+                    stream_kwargs["tools"], stream_kwargs["tool_choice"] = search_tool_config
+                    stream_kwargs["thinking"] = False
+                for chunk in self._ChatStreamWithWatchdog(api_messages, **stream_kwargs):
                     last_chunk = chunk
                     if not chunk.choices:
                         continue
@@ -1379,6 +1812,28 @@ class AgentFlow:
                         saw_tool_result = True
                     if as_events:
                         yield event
+                if search_tool_config and literal_query is None:
+                    for event in self._RetrySearchWithLiteralTerms(
+                        user_input,
+                        search_tool_config,
+                        interactive=as_events,
+                    ):
+                        if as_events:
+                            yield event
+                if search_tool_config and self._last_search_result is not None:
+                    direct_answer = self._FormatLiteralSearchResult(
+                        self._last_search_result, self._last_search_query
+                    )
+                    if direct_answer is not None:
+                        self._last_answer = direct_answer
+                        Contx.ContextHandle.Add(
+                            self.context, direct_answer, role="assistant"
+                        )
+                        if as_events:
+                            yield {"type": "token", "text": direct_answer}
+                        else:
+                            yield direct_answer
+                        return
                 if self._tool_limit_reached:
                     return
             else:

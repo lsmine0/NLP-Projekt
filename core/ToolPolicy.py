@@ -388,6 +388,7 @@ class PreparedToolCall:
     policy: str
     requires_approval: bool = False
     denial: dict[str, Any] | None = None
+    approval_once_only: bool = False
 
     @property
     def blocked(self) -> bool:

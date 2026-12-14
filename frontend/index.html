@@ -2124,7 +2124,8 @@
             session.className = "btn-danger";
             session.textContent = "Zezwól w sesji";
             session.addEventListener("click", () => resolveApproval("allow_session"));
-            actions.append(deny, once, session);
+            actions.append(deny, once);
+            if (event.allow_session !== false) actions.append(session);
             card.append(actions);
 
             bubble.append(card);
@@ -2157,6 +2158,7 @@
                 ? JSON.stringify(event.arguments, null, 2)
                 : "Brak argumentów.";
             $("approval-args").textContent = args;
+            $("approval-session").hidden = event.allow_session === false;
             setModalWarning($("approval-status"), "");
             modal.classList.add("open");
         }
