@@ -506,7 +506,7 @@ def test_cli_banner_is_compact_and_points_to_help(
 ) -> None:
     _render_cli_banner("test-model", True, "http://127.0.0.1:11434/v1", tts_enabled=False)
     out = capsys.readouterr().out
-    for essential in ("/voice", "/tts", "/chats", "/reset", "/help", "exit"):
+    for essential in ("/voice", "/listen", "/tts", "/chats", "/reset", "/help", "exit"):
         assert essential in out
     for secondary in ("/apikey", "/hardware", "/logs", "/devices"):
         assert secondary not in out
@@ -572,6 +572,7 @@ def test_all_actions_have_unique_phrases_and_english_aliases() -> None:
         "Start listening.": "start_listening",
         "Stop listening.": "stop_listening",
         "Allow once.": "approval_allow",
+        "Allow in session.": "approval_allow_session",
         "Deny.": "approval_deny",
         "Exit application.": "exit_app",
     }
@@ -580,6 +581,10 @@ def test_all_actions_have_unique_phrases_and_english_aliases() -> None:
         res = vc.match(utterance)
         assert res.matched is True, f"Nie dopasowano angielskiej komendy: {utterance!r}"
         assert res.action == expected_action
+
+    assert vc.match("Zezwalam.").action == "approval_allow"
+    assert vc.match("Zezwól w sesji.").action == "approval_allow_session"
+    assert vc.match("Odmawiam.").action == "approval_deny"
 
 
 def test_english_no_false_positives_for_regular_sentences() -> None:
@@ -593,3 +598,19 @@ def test_english_no_false_positives_for_regular_sentences() -> None:
     ):
         res = vc.match(sentence)
         assert res.matched is False, f"Nieoczekiwane dopasowanie dla: {sentence!r}"
+
+
+def test_whisper_typos_and_wake_prefixes_without_false_positives() -> None:
+    vc = VoiceControl()
+
+    slip = vc.match("Cezwalam.")
+    assert slip.matched is True
+    assert slip.action == "approval_allow"
+
+    hay = vc.match("Hay Jarvis, zezwól w sesji.")
+    assert hay.matched is True
+    assert hay.action == "approval_allow_session"
+
+    assert vc.match("Zgoda.").action == "approval_allow"
+    assert vc.match("Zatrzymaj.").action == "stop_tts"
+    assert vc.match("nowy kot").matched is False
