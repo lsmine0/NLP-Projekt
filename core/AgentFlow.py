@@ -571,78 +571,77 @@ class AgentFlow:
             return self.tools.execute_tool(name, args)
 
 
-def _CanCropImages(self) -> bool:
-    """Czy w rozmowie są obrazy, a agent ma narzędzie `crop_image` (#98)."""
-    get_spec = getattr(self.tools, "get_tool_spec", None)
-    has_images = any(
-        isinstance(part, dict) and part.get("type") == "attachment"
-        for message in self.context if isinstance(message.get("content"), list)
-        for part in message["content"]
-    )
-    return bool(has_images and callable(get_spec) and get_spec("crop_image"))
-
-
-def _OnlyAnnouncedCrop(self, user_input, answer: str) -> bool:
-    """Użytkownik prosił o wycięcie, a model skończył na zapowiedzi (#98)."""
-    if isinstance(user_input, list):
-        user_input = " ".join(
-            str(part.get("text", "")) for part in user_input if isinstance(part, dict)
+    def _CanCropImages(self) -> bool:
+        """Czy w rozmowie są obrazy, a agent ma narzędzie `crop_image` (#98)."""
+        get_spec = getattr(self.tools, "get_tool_spec", None)
+        has_images = any(
+            isinstance(part, dict) and part.get("type") == "attachment"
+            for message in self.context if isinstance(message.get("content"), list)
+            for part in message["content"]
         )
-    text = self._VisibleText(answer)
-    return (
-        0 < len(text) <= _CROP_ANNOUNCEMENT_MAX_CHARS
-        and bool(_CROP_REQUEST_RE.search(user_input or ""))
-        and not _CROP_REFUSAL_RE.search(text)
-        and self._CanCropImages()
-    )
+        return bool(has_images and callable(get_spec) and get_spec("crop_image"))
 
 
-def _PayloadMessages(self) -> list:
-    """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98)."""
-    messages = list(self.context)
-    if self._CanCropImages():
-        if messages[0].get("role") == "system":
-            messages[0] = {
-                **messages[0],
-                "content": f"{messages[0]['content']}\n\n{CROP_RULE}"
-            }
-        else:
-            messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
-    return list(self._ApiMessages(messages))
-
-
-def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
-    """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98)."""
-    messages = self._ApiMessages([{"role": "user", "content": [
-        {"type": "attachment", "id": attachment_id},
-        {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
-    ]}])
-    base = {"messages": messages, "max_tokens": 300, "temperature": 0}
-    try:
-        response = self.ollama.ChatNoTools(
-            **base, extra_body={"think": False, "reasoning_effort": "none"})
-    except Exception:
-        response = self.ollama.ChatNoTools(**base)
-    return _ParseBox(response.choices[0].message.content)
-
-
-def _RunPreparedWithScope(self, prepared: PreparedToolCall, cancel: threading.Event) -> str:
-    scope = self.session_scope
-
-    # Obsługa lokalizowania obiektów na potrzeby crop_image (#98).
-    if scope and self.message_resolver is not None and prepared.spec.source == "builtin":
-        scope = {**scope, "locate_object": self.LocateObject}
-
-    # Obsługa anulowania i timeoutu wyszukiwania plików.
-    if prepared.name == "search_in_files":
-        scope = dict(scope or {})
-        scope["_search_cancel"] = cancel
-        timeout = float(self.tool_timeout or DEFAULT_TOOL_TIMEOUT)
-        scope["_search_deadline"] = (
-            time.monotonic() + timeout - min(0.1, timeout * 0.1)
+    def _OnlyAnnouncedCrop(self, user_input, answer: str) -> bool:
+        """Użytkownik prosił o wycięcie, a model skończył na zapowiedzi (#98)."""
+        if isinstance(user_input, list):
+            user_input = " ".join(
+                str(part.get("text", "")) for part in user_input if isinstance(part, dict)
+            )
+        text = self._VisibleText(answer)
+        return (
+            0 < len(text) <= _CROP_ANNOUNCEMENT_MAX_CHARS
+            and bool(_CROP_REQUEST_RE.search(user_input or ""))
+            and not _CROP_REFUSAL_RE.search(text)
+            and self._CanCropImages()
         )
 
-    # Zachowaj tutaj dotychczasową dalszą część metody.
+
+    def _PayloadMessages(self) -> list:
+        """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98)."""
+        messages = list(self.context)
+        if self._CanCropImages():
+            if messages[0].get("role") == "system":
+                messages[0] = {
+                    **messages[0],
+                    "content": f"{messages[0]['content']}\n\n{CROP_RULE}"
+                }
+            else:
+                messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
+        return list(self._ApiMessages(messages))
+
+
+    def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
+        """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98)."""
+        messages = self._ApiMessages([{"role": "user", "content": [
+            {"type": "attachment", "id": attachment_id},
+            {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
+        ]}])
+        base = {"messages": messages, "max_tokens": 300, "temperature": 0}
+        try:
+            response = self.ollama.ChatNoTools(
+                **base, extra_body={"think": False, "reasoning_effort": "none"})
+        except Exception:
+            response = self.ollama.ChatNoTools(**base)
+        return _ParseBox(response.choices[0].message.content)
+
+
+    def _RunPreparedWithScope(self, prepared: PreparedToolCall, cancel: threading.Event) -> str:
+        scope = self.session_scope
+
+        # Obsługa lokalizowania obiektów na potrzeby crop_image (#98).
+        if scope and self.message_resolver is not None and prepared.spec.source == "builtin":
+            scope = {**scope, "locate_object": self.LocateObject}
+
+        # Obsługa anulowania i timeoutu wyszukiwania plików.
+        if prepared.name == "search_in_files":
+            scope = dict(scope or {})
+            scope["_search_cancel"] = cancel
+            timeout = float(self.tool_timeout or DEFAULT_TOOL_TIMEOUT)
+            scope["_search_deadline"] = (
+                time.monotonic() + timeout - min(0.1, timeout * 0.1)
+            )
+
 
         with use_tool_session(scope):
             return self.tools.execute_prepared(prepared)
@@ -967,9 +966,9 @@ def _RunPreparedWithScope(self, prepared: PreparedToolCall, cancel: threading.Ev
                         pass
 
 
-def _RunWithTimeout(
-    self, function, *args, cancellation=None, minimum: float = 0
-) -> tuple[bool, str | None]:
+    def _RunWithTimeout(
+        self, function, *args, cancellation=None, minimum: float = 0
+    ) -> tuple[bool, str | None]:
 
         """Uruchom narzędzie bez blokowania agenta na zawieszonym workerze.
 
@@ -1381,21 +1380,21 @@ def _RunWithTimeout(
                 decision=decision,
             )
 
-asks_model = prepared.name == "crop_image" and prepared.arguments.get("object")
+            asks_model = prepared.name == "crop_image" and prepared.arguments.get("object")
 
-try:
-    completed, raw_result = self._RunWithTimeout(
-        self._RunPreparedWithScope,
-        prepared,
-        cancellation,
-        cancellation=cancellation,
-        minimum=LOCATE_TIMEOUT if asks_model else 0,
-    )
-finally:
-    if cancellation_broker is not None:
-        cancellation_broker.unregister_tool_cancellation(
-            self.run_id, cancellation
-        )
+            try:
+                completed, raw_result = self._RunWithTimeout(
+                    self._RunPreparedWithScope,
+                    prepared,
+                    cancellation,
+                    cancellation=cancellation,
+                    minimum=LOCATE_TIMEOUT if asks_model else 0,
+                )
+            finally:
+                if cancellation_broker is not None:
+                    cancellation_broker.unregister_tool_cancellation(
+                        self.run_id, cancellation
+                    )
 
             if not completed or raw_result is None:
                 Logger.printWarning(
@@ -1445,13 +1444,13 @@ finally:
         empty_retry_done = False
         tool_json_retry_done = False
 
-self._last_search_result = None
-self._last_search_query = ""
-self._last_search_path = None
-search_tool_config = self._SearchToolConfig(user_input)
+        self._last_search_result = None
+        self._last_search_query = ""
+        self._last_search_path = None
+        search_tool_config = self._SearchToolConfig(user_input)
 
-crop_retry_allowed = True  # #98: jedno ponowienie i tylko, gdy crop_image nie było wywołane
-crop_retry_pending = False
+        crop_retry_allowed = True  # #98: jedno ponowienie i tylko, gdy crop_image nie było wywołane
+        crop_retry_pending = False
 
         Contx.ContextHandle.Add(
             self.context,
@@ -1615,13 +1614,13 @@ crop_retry_pending = False
         tool_json_retry_done = False
         tool_json_retry_pending = False
 
-self._last_search_result = None
-self._last_search_query = ""
-self._last_search_path = None
-search_tool_config = self._SearchToolConfig(user_input)
+        self._last_search_result = None
+        self._last_search_query = ""
+        self._last_search_path = None
+        search_tool_config = self._SearchToolConfig(user_input)
 
-crop_retry_allowed = True  # #98: jak w Run
-crop_retry_pending = False
+        crop_retry_allowed = True  # #98: jak w Run
+        crop_retry_pending = False
 
         Contx.ContextHandle.Add(self.context, user_input, role="user")
         literal_query = (

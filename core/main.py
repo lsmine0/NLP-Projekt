@@ -46,6 +46,8 @@ from core.ModelProvider import ModelProvider, create_provider, get_model_names
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
+from core.VoiceControl import VoiceControl
+from handlers.WakeWord import WakeWordConfig, WakeWordListener
 
 
 class StartupError(RuntimeError):
@@ -96,6 +98,9 @@ class AppRuntime:
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
     setup_service: ModelSetupService | None = None
+    voice_control: VoiceControl | None = None
+    wake_word: Any = None
+    auto_start_wake_word: bool = False
     _api_key_state: dict[str, str | None] = field(
         default_factory=lambda: {"value": None}, repr=False
     )
@@ -130,6 +135,15 @@ class AppRuntime:
                 except Exception:
                     pass
         self.providers.clear()
+        if self.wake_word is not None:
+            for method_name in ("close", "stop"):
+                method = getattr(self.wake_word, method_name, None)
+                if callable(method):
+                    try:
+                        method()
+                        break
+                    except Exception:
+                        pass
         for audio_component in (self.tts, self.stt):
             for method_name in ("close", "stop"):
                 method = getattr(audio_component, method_name, None)
@@ -181,6 +195,12 @@ CONFIG_DESCRIPTIONS: dict[str, str] = {
     "max_age_days": "Maksymalny wiek zapisanych rozmów w dniach (np. 30)",
     "tts_enabled": "Automatyczne czytanie odpowiedzi na głos (true / false)",
     "stt_auto_send": "Automatyczne wysyłanie tekstu po nagraniu głosu (true / false)",
+    "voice_control_enabled": "Sterowanie interfejsem aplikacji za pomocą komend głosowych (true / false)",
+    "wake_word_enabled": "Automatyczne wybudzanie głosowe słowem kluczowym (true / false)",
+    "wake_word_model": "Model wake word openWakeWord (np. hey_jarvis lub ścieżka .onnx)",
+    "wake_word_threshold": "Próg pewności detekcji wake word (0.05..0.99)",
+    "stt_silence_timeout": "Czas ciszy (s) kończący nagrywanie po wake word (0.3..10.0)",
+    "stt_max_seconds": "Maksymalny czas jednego nagrania mikrofonu w sekundach (5..300)",
     "theme": "Motyw kolorystyczny GUI (dark / light)",
     "show_history": "Pokazywanie paska historii rozmów w GUI (true / false)",
     "tool_policies": "Nadpisania polityk narzędzi {nazwa: allow|ask|deny}",
@@ -227,6 +247,11 @@ def _parse_config_value(key: str, raw_val: str) -> Any:
             return int(raw_val.strip())
         except ValueError as exc:
             raise StartupError(f"Wartość dla '{key}' musi być liczbą całkowitą, otrzymano: '{raw_val}'.") from exc
+    if isinstance(default_val, float):
+        try:
+            return float(raw_val.strip())
+        except ValueError as exc:
+            raise StartupError(f"Wartość dla '{key}' musi być liczbą zmiennoprzecinkową, otrzymano: '{raw_val}'.") from exc
     if isinstance(default_val, dict):
         try:
             parsed = json.loads(raw_val)
@@ -507,6 +532,29 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
             audit_log=audit_log,
         )
 
+    voice_control = VoiceControl()
+    wake_word: WakeWordListener | None = None
+    if not args.no_audio:
+        wake_cfg = WakeWordConfig(
+            model=str(settings.get("wake_word_model") or "hey_jarvis"),
+            threshold=float(settings.get("wake_word_threshold") or 0.25),
+            input_device=settings.get("stt_input_device"),
+            silence_timeout=float(settings.get("stt_silence_timeout") or 1.5),
+            max_record_seconds=float(settings.get("stt_max_seconds") or 60),
+        )
+        wake_word = WakeWordListener(
+            stt=stt,
+            voice_control=voice_control,
+            config=wake_cfg,
+            is_speaking_fn=lambda: bool(
+                getattr(getattr(tts, "handle", None), "is_speaking", False)
+            ),
+            on_wake_word=tts.stop,
+            voice_control_enabled_fn=lambda: bool(
+                settings_store.get().get("voice_control_enabled", True)
+            ),
+        )
+
     return AppRuntime(
         settings_store=settings_store, chat_store=chat_store, tool_handle=tool_handle,
         provider=provider, stt=stt, tts=tts, agent_factory=agent_factory,
@@ -516,6 +564,8 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
         setup_service=setup_service,
+        voice_control=voice_control,
+        wake_word=wake_word,
         _api_key_state=api_key_state,
     )
 
@@ -601,6 +651,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
+                          voice_control=VoiceControl(),
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
                           _api_key_state=api_key_state)
     except Exception:
@@ -672,6 +723,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     )
     parser.add_argument("--no-audio", action="store_true", help="Wyłącz obsługę STT i TTS.")
     parser.add_argument(
+        "--wake-word",
+        action="store_true",
+        help="Uruchom od razu z aktywnym nasłuchiwaniem słowa wybudzającego (Hey Jarvis).",
+    )
+    parser.add_argument(
         "--no-mcp",
         action="store_true",
         help="Wyłącz ładowanie serwerów MCP.",
@@ -723,7 +779,10 @@ def main(argv: list[str] | None = None) -> int:
             return int(run_cli_setup(runtime))
 
         if args.cli:
-            return run_cli(runtime)
+            return run_cli(runtime, auto_listen=bool(getattr(args, "wake_word", False)))
+
+        if getattr(args, "wake_word", False):
+            runtime.auto_start_wake_word = True
 
         from core.WebGui import start_gui
 

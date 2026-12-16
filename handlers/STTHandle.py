@@ -93,11 +93,17 @@ class STTHandle:
         self._audio_chunks: list[Any] = []
         self._recording_status: str | None = None
         self._model: Any | None = None
+        self._last_audio: Any | None = None
 
     @property
     def is_recording(self) -> bool:
         """Informuje, czy trwa nagrywanie."""
         return self._stream is not None
+
+    @property
+    def last_audio(self) -> Any | None:
+        """Zwraca ostatnio nagrany bufor audio (1D float32) lub None."""
+        return self._last_audio
 
     @staticmethod
     def _sounddevice() -> Any:
@@ -125,6 +131,7 @@ class STTHandle:
 
         self._audio_chunks = []
         self._recording_status = None
+        self._last_audio = None
         stream = sd.InputStream(
             device=self.input_device,
             samplerate=self.sample_rate,
@@ -173,13 +180,31 @@ class STTHandle:
             ) from exc
 
         audio = np.concatenate(self._audio_chunks, axis=0).reshape(-1)
-        if audio.size == 0:
+        return self.transcribe_audio(audio)
+
+    def stop_recording_with_audio(self) -> tuple[str, Any, int]:
+        """Kończy nagrywanie i zwraca parę (transkrypcja, bufor audio, sample_rate)."""
+        text = self.stop_recording()
+        return text, self._last_audio, self.sample_rate
+
+    def transcribe_audio(self, audio: Any) -> str:
+        """Transkrybuje przekazany bufor próbek audio i zapisuje go jako last_audio."""
+        try:
+            import numpy as np
+        except ImportError as exc:
+            raise STTDependencyError(
+                "Brak pakietu numpy. Zainstaluj zależności z tests/requirements-stt.txt."
+            ) from exc
+
+        samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if samples.size == 0:
             raise EmptyRecordingError("Nagranie nie zawiera próbek audio.")
-        if float(np.max(np.abs(audio))) <= self.silence_threshold:
+        if float(np.max(np.abs(samples))) <= self.silence_threshold:
             raise SilenceDetectedError("W nagraniu wykryto ciszę.")
 
+        self._last_audio = samples
         segments, _ = self._get_model().transcribe(
-            audio,
+            samples,
             beam_size=5,
             language=self.language,
         )

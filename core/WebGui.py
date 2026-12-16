@@ -32,7 +32,9 @@ from core.Interactions import InteractionBroker
 from core.AuditLog import AuditLog
 from core.ToolPolicy import DEFAULT_RISK_POLICIES, RISK_LABELS, normalize_policy
 from core.ModelProvider import get_model_names
-from dataclasses import dataclass, field
+from core.VoiceControl import VoiceCommandResult, VoiceControl
+from handlers.WakeWord import WakeWordDependencyError, WakeWordError
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
 
@@ -55,6 +57,7 @@ audio_enabled: bool = True
 sessions: dict[str, AgentBase] = {}
 interaction_broker: InteractionBroker = None  # type: ignore[assignment]
 audit_log: AuditLog = None  # type: ignore[assignment]
+voice_control: VoiceControl | None = None
 
 
 @dataclass
@@ -72,6 +75,11 @@ class ApiState:
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     setup_service: Any = None
+    voice_control: VoiceControl | None = None
+    wake_word: Any = None
+    voice_subscribers: set = field(default_factory=set)
+    voice_subscribers_lock: Any = field(default_factory=threading.Lock)
+    resume_wake_word_after_stt: bool = False
 
 
 def _runs(state) -> dict:
@@ -94,7 +102,12 @@ def _state(request=None):
                            agent_factory=agent_factory, audio_enabled=audio_enabled,
                            sessions=sessions, runtime=None,
                            interaction_broker=interaction_broker,
-                           audit_log=audit_log)
+                           audit_log=audit_log,
+                           voice_control=voice_control,
+                           wake_word=None,
+                           voice_subscribers=set(),
+                           voice_subscribers_lock=threading.Lock(),
+                           resume_wake_word_after_stt=False)
 
 
 
@@ -133,6 +146,10 @@ class SetupApiKeyRequest(BaseModel):
 
 class SpeakRequest(BaseModel):
     text: str
+
+
+class VoiceCommandRequest(BaseModel):
+    text: str = ""
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -593,6 +610,38 @@ def put_settings(changes: dict, request: Request = None):
             return error("Polityka odczytu musi być allow, ask lub deny.")
         changes = dict(changes, outside_read_policy=policy)
 
+    if "wake_word_model" in changes:
+        if not isinstance(changes["wake_word_model"], str) or not changes["wake_word_model"].strip():
+            return error("Nazwa lub ścieżka modelu wake word nie może być pusta.")
+        changes = dict(changes, wake_word_model=changes["wake_word_model"].strip())
+
+    if "wake_word_threshold" in changes:
+        try:
+            threshold = float(changes["wake_word_threshold"])
+        except (TypeError, ValueError):
+            return error("Próg wake word musi być liczbą z zakresu 0.05..0.99.")
+        if isinstance(changes["wake_word_threshold"], bool) or not 0.05 <= threshold <= 0.99:
+            return error("Próg wake word musi być liczbą z zakresu 0.05..0.99.")
+        changes = dict(changes, wake_word_threshold=threshold)
+
+    if "stt_silence_timeout" in changes:
+        try:
+            silence_timeout = float(changes["stt_silence_timeout"])
+        except (TypeError, ValueError):
+            return error("Timeout ciszy STT musi być liczbą z zakresu 0.3..10.0 s.")
+        if isinstance(changes["stt_silence_timeout"], bool) or not 0.3 <= silence_timeout <= 10.0:
+            return error("Timeout ciszy STT musi być liczbą z zakresu 0.3..10.0 s.")
+        changes = dict(changes, stt_silence_timeout=silence_timeout)
+
+    if "stt_max_seconds" in changes:
+        try:
+            max_seconds = int(changes["stt_max_seconds"])
+        except (TypeError, ValueError):
+            return error("Maksymalny czas nagrania musi być liczbą całkowitą (5..300 s).")
+        if isinstance(changes["stt_max_seconds"], bool) or not 5 <= max_seconds <= 300:
+            return error("Maksymalny czas nagrania musi być liczbą całkowitą (5..300 s).")
+        changes = dict(changes, stt_max_seconds=max_seconds)
+
     candidate_provider = None
     provider = runtime.provider if runtime is not None else None
     if provider is not None and (endpoint_changed or model_changed):
@@ -688,6 +737,31 @@ def put_settings(changes: dict, request: Request = None):
             pass
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None and any(
+        key in changes
+        for key in (
+            "wake_word_model",
+            "wake_word_threshold",
+            "stt_silence_timeout",
+            "stt_max_seconds",
+            "stt_input_device",
+        )
+    ):
+        _apply_wake_word_settings(state)
+    if "wake_word_enabled" in changes and state.audio_enabled and wake_word is not None:
+        if bool(changes["wake_word_enabled"]):
+            _apply_wake_word_settings(state)
+            try:
+                wake_word.start()
+            except WakeWordDependencyError as exc:
+                settings = settings_store.update({"wake_word_enabled": False})
+                return error(str(exc), 503, "wake_word_dependency_missing")
+            except WakeWordError as exc:
+                settings = settings_store.update({"wake_word_enabled": False})
+                return error(str(exc), 500, "wake_word_error")
+        else:
+            wake_word.stop()
     return public_settings(settings, request)
 
 
@@ -1661,18 +1735,148 @@ def save_mermaid_repair(
     return {"ok": True}
 
 
-# Endpointy głosu (STT / TTS)
+def _broadcast_voice_event(state, payload: dict[str, Any]) -> None:
+    lock = getattr(state, "voice_subscribers_lock", None)
+    subs = getattr(state, "voice_subscribers", None)
+    if subs is None:
+        return
+    if lock is not None:
+        with lock:
+            targets = list(subs)
+    else:
+        targets = list(subs)
+    for loop, sub_queue in targets:
+        try:
+            loop.call_soon_threadsafe(sub_queue.put_nowait, payload)
+        except Exception:
+            pass
+
+
+def _attach_wake_word(state) -> None:
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is None or getattr(wake_word, "_webgui_attached", False):
+        return
+
+    def on_event(event) -> None:
+        _broadcast_voice_event(state, event.to_dict())
+
+    def on_server_command(cmd: VoiceCommandResult) -> VoiceCommandResult:
+        res = _execute_server_voice_command(state, cmd)
+        if res.matched and res.authorized and res.action == "stop_listening":
+            settings_store = getattr(state, "settings_store", None)
+            if settings_store is not None:
+                try:
+                    settings_store.update({"wake_word_enabled": False})
+                except Exception:
+                    pass
+        return res
+
+    wake_word.add_listener(on_event)
+    wake_word._on_server_command = on_server_command
+    wake_word._webgui_attached = True
+
+
+def _apply_wake_word_settings(state) -> None:
+    wake_word = getattr(state, "wake_word", None)
+    settings_store = getattr(state, "settings_store", None)
+    if wake_word is None or settings_store is None:
+        return
+    cfg = settings_store.get()
+    wake_word.configure(
+        model=str(cfg.get("wake_word_model") or "hey_jarvis"),
+        threshold=float(cfg.get("wake_word_threshold") or 0.25),
+        silence_timeout=float(cfg.get("stt_silence_timeout") or 1.5),
+        max_record_seconds=float(cfg.get("stt_max_seconds") or 60),
+        input_device=cfg.get("stt_input_device"),
+    )
+
+
+def _wake_word_status_payload(state) -> dict[str, Any]:
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is None:
+        return {
+            "available": False,
+            "running": False,
+            "state": "idle",
+            "model": "hey_jarvis",
+            "threshold": 0.25,
+            "audio_enabled": state.audio_enabled,
+            "error": None if state.audio_enabled else "Obsługa audio jest wyłączona.",
+        }
+    status = dict(wake_word.status())
+    status["audio_enabled"] = state.audio_enabled
+    return status
+
+
+# Endpointy głosu (STT / TTS / WakeWord)
 @router.post("/api/stt/start")
 def stt_start(request: Request = None):
     state = _state(request)
     stt = state.stt
     if not state.audio_enabled:
         return error('Obsługa audio jest wyłączona.', 503)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None and getattr(wake_word, "is_running", False):
+        wake_word.stop()
+        state.resume_wake_word_after_stt = True
     try:
         stt.start()
         return {"ok": True}
     except Exception as exc:
+        if getattr(state, "resume_wake_word_after_stt", False) and wake_word is not None:
+            state.resume_wake_word_after_stt = False
+            try:
+                wake_word.start()
+            except Exception:
+                pass
         return error(str(exc), 500)
+
+
+def _voice_control(state) -> VoiceControl:
+    vc = getattr(state, "voice_control", None)
+    return vc if vc is not None else VoiceControl()
+
+
+def _voice_control_enabled(state) -> bool:
+    settings_store = getattr(state, "settings_store", None)
+    if settings_store is None:
+        return True
+    try:
+        return bool(settings_store.get().get("voice_control_enabled", True))
+    except Exception:
+        return True
+
+
+def _execute_server_voice_command(state, result: VoiceCommandResult) -> VoiceCommandResult:
+    if not result.matched or not result.authorized:
+        return result
+    if result.action == "stop_tts":
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Zatrzymano odtwarzanie głosu.",
+        )
+    if result.action == "tts_on":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": True})
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Włączono czytanie odpowiedzi na głos.",
+        )
+    if result.action == "tts_off":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": False})
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Wyłączono czytanie odpowiedzi na głos.",
+        )
+    return result
 
 
 @router.post("/api/stt/stop")
@@ -1681,10 +1885,175 @@ def stt_stop(request: Request = None):
     stt = state.stt
     if not state.audio_enabled:
         return error('Obsługa audio jest wyłączona.', 503)
+    wake_word = getattr(state, "wake_word", None)
+    should_resume = bool(getattr(state, "resume_wake_word_after_stt", False))
+    state.resume_wake_word_after_stt = False
     try:
-        return {"text": stt.stop()}
+        text = stt.stop()
+    except Exception as exc:
+        if should_resume and wake_word is not None:
+            try:
+                wake_word.start()
+            except Exception:
+                pass
+        return error(str(exc), 500)
+
+    audio, sample_rate = (
+        stt.get_last_audio()
+        if callable(getattr(stt, "get_last_audio", None))
+        else (None, 16_000)
+    )
+    cmd = _voice_control(state).handle(
+        text,
+        audio=audio,
+        sample_rate=sample_rate,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
     except Exception as exc:
         return error(str(exc), 500)
+    finally:
+        if should_resume and wake_word is not None and not (cmd.matched and cmd.action == "stop_listening"):
+            try:
+                wake_word.start()
+            except Exception:
+                pass
+
+    if cmd.matched:
+        Logger.printInfo(f"[STT] Rozpoznano: {text!r} -> komenda '{cmd.action}' (authorized={cmd.authorized})")
+    else:
+        Logger.printInfo(f"[STT] Rozpoznano: {text!r}")
+
+    return {
+        "text": text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.post("/api/voice/command")
+def voice_command(req: VoiceCommandRequest, request: Request = None):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+    cmd = _voice_control(state).handle(
+        req.text,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
+    except Exception as exc:
+        return error(str(exc), 500)
+    return {
+        "text": req.text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.get("/api/voice/commands")
+def list_voice_commands(request: Request = None):
+    state = _state(request)
+    return {
+        "enabled": _voice_control_enabled(state),
+        "audio_enabled": state.audio_enabled,
+        "commands": _voice_control(state).list_commands(),
+    }
+
+
+@router.get("/api/voice/wakeword/status")
+def wakeword_status(request: Request = None):
+    state = _state(request)
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/start")
+def wakeword_start(request: Request = None):
+    state = _state(request)
+    wake_word = getattr(state, "wake_word", None)
+    if not state.audio_enabled or wake_word is None:
+        return error("Obsługa audio/wake word jest wyłączona.", 503)
+    _attach_wake_word(state)
+    _apply_wake_word_settings(state)
+    try:
+        wake_word.start()
+    except WakeWordDependencyError as exc:
+        return error(str(exc), 503, "wake_word_dependency_missing")
+    except WakeWordError as exc:
+        return error(str(exc), 500, "wake_word_error")
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/stop")
+def wakeword_stop(request: Request = None):
+    state = _state(request)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None:
+        wake_word.stop()
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/trigger")
+def wakeword_trigger(request: Request = None):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+    wake_word = getattr(state, "wake_word", None)
+    triggered = False
+    if wake_word is not None and callable(getattr(wake_word, "trigger_recording", None)):
+        triggered = bool(wake_word.trigger_recording(no_speech_timeout=10.0))
+    return {"triggered": triggered, **_wake_word_status_payload(state)}
+
+
+@router.get("/api/voice/events")
+async def voice_events(request: Request):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+
+    loop = asyncio.get_running_loop()
+    sub_queue: asyncio.Queue = asyncio.Queue()
+    entry = (loop, sub_queue)
+    lock = getattr(state, "voice_subscribers_lock", None)
+    subs = getattr(state, "voice_subscribers", None)
+    if subs is not None:
+        if lock is not None:
+            with lock:
+                subs.add(entry)
+        else:
+            subs.add(entry)
+
+    async def stream():
+        try:
+            initial = {"type": "status", **_wake_word_status_payload(state)}
+            yield f"data: {json.dumps(initial, ensure_ascii=False)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(sub_queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if event is None:
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            if subs is not None:
+                if lock is not None:
+                    with lock:
+                        subs.discard(entry)
+                else:
+                    subs.discard(entry)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/api/tts/speak")
@@ -1767,14 +2136,60 @@ def create_app(*, runtime=None, runtime_factory=None):
                 interaction_broker=(getattr(current, 'interaction_broker', None)
                                     or InteractionBroker()),
                 audit_log=(getattr(current, 'audit_log', None) or AuditLog(None)),
+                voice_control=(getattr(current, 'voice_control', None) or VoiceControl()),
+                wake_word=getattr(current, 'wake_word', None),
             )
             application.state.api = state
+            _attach_wake_word(state)
+            shutting_down = threading.Event()
+            if state.audio_enabled and state.wake_word is not None:
+                should_auto_start = bool(
+                    current.settings_store.get().get("wake_word_enabled", False)
+                    or getattr(current, "auto_start_wake_word", False)
+                )
+                if should_auto_start:
+                    _apply_wake_word_settings(state)
+
+                    def _bg_start_wake_word() -> None:
+                        if shutting_down.is_set():
+                            return
+                        try:
+                            state.wake_word.start()
+                            if shutting_down.is_set():
+                                state.wake_word.stop()
+                        except WakeWordError as exc:
+                            Logger.printWarning(f"[WakeWord] Autostart nieudany: {exc}")
+
+                    threading.Thread(
+                        target=_bg_start_wake_word,
+                        name="wake-word-autostart",
+                        daemon=True,
+                    ).start()
             # Cleanup uses this app's state, not the compatibility globals.
             run_cleanup(SimpleNamespace(app=application))
             yield
         finally:
+            shutting_down.set()
             if hasattr(application.state, 'api'):
                 api_state = application.state.api
+                if getattr(api_state, 'wake_word', None) is not None:
+                    try:
+                        api_state.wake_word.stop()
+                    except Exception:
+                        pass
+                lock = getattr(api_state, 'voice_subscribers_lock', None)
+                subs = getattr(api_state, 'voice_subscribers', None)
+                if subs is not None:
+                    if lock is not None:
+                        with lock:
+                            targets = list(subs)
+                    else:
+                        targets = list(subs)
+                    for loop, sub_queue in targets:
+                        try:
+                            loop.call_soon_threadsafe(sub_queue.put_nowait, None)
+                        except Exception:
+                            pass
                 api_state.sessions.clear()
                 if getattr(api_state, 'setup_service', None) is not None and getattr(current, 'setup_service', None) is None:
                     try:
@@ -1874,6 +2289,13 @@ def start_gui(
     server = uvicorn.Server(uvicorn.Config(application, host=host, port=port))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if getattr(server, "started", False) or _is_endpoint_reachable(f"http://{host}:{port}"):
+            break
+        if not thread.is_alive():
+            break
+        time.sleep(0.05)
     try:
         desktop_api = _DesktopGuiApi()
         window = webview.create_window(
