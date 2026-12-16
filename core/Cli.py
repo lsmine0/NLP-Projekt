@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from core import Logger
 from core.ModelProvider import get_model_names
 from core.AgentAdapter import AgentBase
+from core.VoiceControl import VoiceControl
 
 if TYPE_CHECKING:
     from core.ModelSetup import ModelSetupService
@@ -93,39 +94,104 @@ def _render_cli_banner(
     print(pad_line(f"Głos:     {audio_color}", 10 + len(audio_status)))
     print(f"\033[38;5;208m├{div_bar}┤\033[0m")
 
-    line1_vis = "Komendy:  /voice (mikrofon)       /devices (mikrofony)"
-    line1_sty = "Komendy:  \033[36m/voice\033[0m (mikrofon)       \033[36m/devices\033[0m (mikrofony)"
-    line2_vis = "          /think (myślenie)       /think live (na żywo)"
-    line2_sty = "          \033[36m/think\033[0m (myślenie)       \033[36m/think live\033[0m (na żywo)"
-    line3_vis = "          /tts (głos ON/OFF)      /logs [show|audit]"
-    line3_sty = "          \033[36m/tts\033[0m (głos ON/OFF)      \033[36m/logs [show|audit]\033[0m"
-    line4_vis = "          /chats (historia)       /load <id> (wznów)"
-    line4_sty = "          \033[36m/chats\033[0m (historia)       \033[36m/load <id>\033[0m (wznów)"
-    line5_vis = "          /export [txt|md]        /reset (nowy czat)"
-    line5_sty = "          \033[36m/export [txt|md]\033[0m        \033[36m/reset\033[0m (nowy czat)"
-    line6_vis = "          /hardware (sprzęt)      /models (wybierz model)"
-    line6_sty = "          \033[36m/hardware\033[0m (sprzęt)      \033[36m/models\033[0m (wybierz model)"
-    line7_vis = "          /setup (kreator)        /apikey (klucz API)"
-    line7_sty = "          \033[36m/setup\033[0m (kreator)        \033[36m/apikey\033[0m (klucz API)"
-    line8_vis = "          exit (wyjście)"
-    line8_sty = "          \033[36mexit\033[0m (wyjście)"
+    line1_vis = "Komendy:  /voice (mikrofon)       /tts (głos ON/OFF)"
+    line1_sty = "Komendy:  \033[36m/voice\033[0m (mikrofon)       \033[36m/tts\033[0m (głos ON/OFF)"
+    line2_vis = "          /chats (historia)       /reset (nowy czat)"
+    line2_sty = "          \033[36m/chats\033[0m (historia)       \033[36m/reset\033[0m (nowy czat)"
+    line3_vis = "          /help (wszystkie)       exit (wyjście)"
+    line3_sty = "          \033[36m/help\033[0m (wszystkie)       \033[36mexit\033[0m (wyjście)"
 
     print(pad_line(line1_sty, len(line1_vis)))
     print(pad_line(line2_sty, len(line2_vis)))
     print(pad_line(line3_sty, len(line3_vis)))
-    print(pad_line(line4_sty, len(line4_vis)))
-    print(pad_line(line5_sty, len(line5_vis)))
-    print(pad_line(line6_sty, len(line6_vis)))
-    print(pad_line(line7_sty, len(line7_vis)))
-    print(pad_line(line8_sty, len(line8_vis)))
 
     print(f"\033[38;5;208m╰{bottom_bar}╯\033[0m\n")
     if provider_warning:
         print(f"\033[33m[Uwaga] {provider_warning}\033[0m")
         print(
-            "\033[2mTryb offline: działają komendy (/setup, /models, /hardware, /apikey, /chats, /load, /export, "
-            "/tts, /devices, /logs, /reset, exit). Po uruchomieniu serwera modeli CLI połączy się automatycznie.\033[0m\n"
+            "\033[2mTryb offline: wpisz /help, aby zobaczyć dostępne komendy "
+            "(np. /setup, /models, /chats, /tts, exit). "
+            "Po uruchomieniu serwera modeli CLI połączy się automatycznie.\033[0m\n"
         )
+
+
+def _render_cli_voice_commands(runtime: AppRuntime) -> None:
+    """Wypisuje dostępne lokalne komendy głosowe obsługiwane w trybie CLI."""
+    vc = getattr(runtime, "voice_control", None) or VoiceControl()
+    enabled = bool(runtime.settings.get("voice_control_enabled", True))
+    status_label = "\033[32mWŁĄCZONE\033[0m" if enabled else "\033[33mWYŁĄCZONE\033[0m"
+    print(f"\n\033[1mKomendy głosowe (/voice)\033[0m [sterowanie: {status_label}]:")
+    for spec in vc.commands:
+        if not spec.cli_supported:
+            continue
+        samples = (
+            list(dict.fromkeys([*spec.phrases[:2], *spec.phrases[-2:]]))
+            if len(spec.phrases) >= 4
+            else list(spec.phrases[:3])
+        )
+        aliases = ", ".join(f"„{phrase}”" for phrase in samples)
+        print(f"  \033[36m{spec.action:<16}\033[0m {aliases} — {spec.description}")
+    print()
+
+
+def _render_cli_help(runtime: AppRuntime, topic: str = "") -> None:
+    """Wypisuje pełną listę komend CLI oraz opcjonalnie same komendy głosowe."""
+    normalized_topic = (topic or "").strip().lower()
+    if normalized_topic in ("voice", "glos", "głos", "audio"):
+        _render_cli_voice_commands(runtime)
+        return
+
+    groups: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+        (
+            "Głos i audio",
+            (
+                ("/voice", "nagrywanie komendy lub pytania z mikrofonu"),
+                ("/voice commands", "lista rozpoznawanych komend głosowych"),
+                ("/tts [on|off|test|tekst]", "przełączenie czytania odpowiedzi lub test mowy"),
+                ("/devices [id]", "lista mikrofonów / wybór urządzenia wejściowego"),
+            ),
+        ),
+        (
+            "Rozmowa i historia",
+            (
+                ("/chats", "lista zapisanych rozmów"),
+                ("/load <nr|id>", "wznowienie zapisanej rozmowy"),
+                ("/reset", "wyczyszczenie kontekstu (nowy czat)"),
+                ("/export [md|txt]", "eksport aktywnej rozmowy do pliku"),
+            ),
+        ),
+        (
+            "Model i konfiguracja",
+            (
+                ("/models", "wybór pobranego modelu"),
+                ("/setup", "kreator wyboru silnika i instalacji modelu"),
+                ("/hardware", "inspekcja sprzętu (CPU, GPU, RAM, dysk)"),
+                ("/apikey", "ustawienie klucza API w pamięci sesji"),
+            ),
+        ),
+        (
+            "Podgląd i diagnostyka",
+            (
+                ("/think", "wyświetlenie procesu myślenia z ostatniej odpowiedzi"),
+                ("/think live", "włączenie/wyłączenie myślenia na żywo"),
+                ("/logs [on|off|show|audit|path]", "logi diagnostyczne i audyt narzędzi"),
+            ),
+        ),
+        (
+            "Pomoc i sesja",
+            (
+                ("/help [voice]", "wyświetlenie tej listy komend (aliasy: /pomoc, /?)"),
+                ("exit / quit", "zakończenie sesji Jarvis CLI"),
+            ),
+        ),
+    )
+
+    print("\n\033[1m=== Dostępne komendy Jarvis CLI ===\033[0m")
+    for group_name, items in groups:
+        print(f"\n\033[1;33m{group_name}:\033[0m")
+        for command, desc in items:
+            print(f"  \033[36m{command:<30}\033[0m {desc}")
+    _render_cli_voice_commands(runtime)
 
 
 def _cli_tool_summary(event: dict) -> str:
@@ -991,6 +1057,7 @@ def run_cli(runtime: AppRuntime) -> int:
 
     show_thinking_live = False
     last_thinking = ""
+    last_user_prompt: str | None = None
     current_chat_id: str | None = None
     provider_lock = threading.Lock()
     watcher_stop = threading.Event()
@@ -1078,6 +1145,14 @@ def run_cli(runtime: AppRuntime) -> int:
                 if runtime.interaction_broker is not None:
                     runtime.interaction_broker.clear_session_allows()
                 last_thinking = _extract_last_thinking(messages)
+                last_user_prompt = next(
+                    (
+                        str(m.get("content") or "").strip()
+                        for m in reversed(messages)
+                        if m.get("role") == "user" and str(m.get("content") or "").strip()
+                    ),
+                    None,
+                )
                 print(
                     f"\033[32m[Jarvis] Wczytano rozmowę '{chat.get('title')}' "
                     f"({current_chat_id[:8]}, {len(messages)} wiadomości).\033[0m"
@@ -1098,11 +1173,19 @@ def run_cli(runtime: AppRuntime) -> int:
                 if runtime.interaction_broker is not None:
                     runtime.interaction_broker.clear_session_allows()
                 last_thinking = ""
+                last_user_prompt = None
                 print("\033[2m[Jarvis] Historia rozmowy wyczyszczona.\033[0m\n")
                 continue
             if cmd == "/export" or cmd.startswith("/export "):
                 parts = user_input.split(maxsplit=1)
                 _handle_cli_export(runtime, current_chat_id, parts[1] if len(parts) > 1 else "")
+                continue
+            if cmd in ("/help", "/pomoc", "/?") or cmd.startswith(("/help ", "/pomoc ")):
+                parts = user_input.split(maxsplit=1)
+                _render_cli_help(runtime, parts[1] if len(parts) > 1 else "")
+                continue
+            if cmd in ("/voice commands", "/voice help"):
+                _render_cli_voice_commands(runtime)
                 continue
             if cmd == "/voice":
                 if not runtime.audio_enabled:
@@ -1118,6 +1201,66 @@ def run_cli(runtime: AppRuntime) -> int:
                 except Exception as exc:
                     Logger.printError(f"STT: {exc}")
                     continue
+
+                get_audio = getattr(runtime.stt, "get_last_audio", None)
+                audio, sample_rate = get_audio() if callable(get_audio) else (None, 16_000)
+                vc = getattr(runtime, "voice_control", None) or VoiceControl()
+                vc_enabled = bool(runtime.settings.get("voice_control_enabled", True))
+                vc_res = vc.handle(
+                    user_input,
+                    audio=audio,
+                    sample_rate=sample_rate,
+                    enabled=vc_enabled,
+                )
+                if vc_res.matched:
+                    if not vc_res.authorized:
+                        print(f"\033[31m[VoiceControl] {vc_res.message}\033[0m\n")
+                        continue
+                    action = vc_res.action
+                    if action in ("stop_tts", "stop_generation"):
+                        runtime.tts.stop()
+                        print("\033[32m[VoiceControl] Zatrzymano odtwarzanie głosu.\033[0m\n")
+                        continue
+                    if action == "new_chat":
+                        agent.reset()
+                        current_chat_id = None
+                        _bind_cli_chat(agent, runtime, None)
+                        if runtime.interaction_broker is not None:
+                            runtime.interaction_broker.clear_session_allows()
+                        last_thinking = ""
+                        last_user_prompt = None
+                        print("\033[32m[VoiceControl] Rozpoczęto nową rozmowę.\033[0m\n")
+                        continue
+                    if action in ("tts_on", "tts_off"):
+                        new_tts = action == "tts_on"
+                        runtime.settings_store.update({"tts_enabled": new_tts})
+                        if not new_tts:
+                            runtime.tts.stop()
+                        state_str = "\033[32mWŁĄCZONA\033[0m" if new_tts else "\033[31mWYŁĄCZONA\033[0m"
+                        print(f"[VoiceControl] Automatyczna synteza mowy (TTS): {state_str}.\n")
+                        continue
+                    if action == "retry_response":
+                        if not last_user_prompt:
+                            print("\033[33m[VoiceControl] Brak poprzedniej wiadomości do ponowienia.\033[0m\n")
+                            continue
+                        print(f"\033[32m[VoiceControl] Ponawiam: {last_user_prompt}\033[0m")
+                        user_input = last_user_prompt
+                    elif action in ("start_listening", "stop_listening"):
+                        msg = (
+                            "Użyj /voice, aby rozpocząć nagrywanie z mikrofonu."
+                            if action == "start_listening"
+                            else "Nasłuchiwanie mikrofonu jest już zatrzymane."
+                        )
+                        print(f"\033[2m[VoiceControl] {msg}\033[0m\n")
+                        continue
+                    elif action == "exit_app":
+                        print("\033[2mDo widzenia!\033[0m")
+                        break
+                    else:
+                        print(
+                            f"\033[33m[VoiceControl] Komenda '{action}' jest dostępna tylko w trybie GUI.\033[0m\n"
+                        )
+                        continue
             if cmd.startswith("/devices"):
                 try:
                     import sounddevice as sd
@@ -1255,8 +1398,8 @@ def run_cli(runtime: AppRuntime) -> int:
             if not ready:
                 print(f"\033[33m[System] {ready_msg}\033[0m")
                 print(
-                    "\033[2mDostępne w trybie offline: /setup, /models, /hardware, /apikey, /chats, /load <id>, /export, "
-                    "/tts, /devices, /logs, /reset, exit.\033[0m\n"
+                    "\033[2mTryb offline — wpisz /help, aby zobaczyć dostępne komendy "
+                    "(np. /setup, /models, /chats, /tts, /reset, exit).\033[0m\n"
                 )
                 continue
 
@@ -1264,6 +1407,7 @@ def run_cli(runtime: AppRuntime) -> int:
                 current_chat_id = str(runtime.chat_store.create()["id"])
                 _cleanup_cli_chats(runtime)
                 _bind_cli_chat(agent, runtime, current_chat_id)
+            last_user_prompt = user_input
             runtime.chat_store.append(current_chat_id, "user", user_input)
 
             thinking_parts: list[str] = []

@@ -1557,6 +1557,8 @@
             <h3>Głos</h3>
             <label class="check"><input id="tts-enabled" type="checkbox"> Czytaj odpowiedzi na głos</label>
             <label class="check"><input id="stt-auto-send" type="checkbox"> Wysyłaj automatycznie po rozpoznaniu mowy</label>
+            <label class="check"><input id="voice-control-enabled" type="checkbox"> Sterowanie interfejsem komendami głosowymi</label>
+            <p class="settings-hint">Rozpoznawane komendy PL/EN (przechwytywane przed wysłaniem do modelu): „stop”, „przerwij” / „cancel”, „nowy czat” / „new chat”, „włącz/wyłącz głos” / „voice on/off”, „tryb ciemny/jasny” / „dark/light mode”, „ustawienia” / „settings”, „wróć do czatu” / „back to chat”, „ponów odpowiedź” / „retry”.</p>
 
             <button class="primary" id="save-settings" type="button">
                 <i class="ph ph-floppy-disk"></i> Zapisz ustawienia
@@ -3408,6 +3410,109 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             micStatus.textContent = "";
         }
 
+        async function executeVoiceCommand(command) {
+            if (!command || !command.matched) return false;
+            if (command.authorized === false || command.action === "unauthorized") {
+                const msg = command.message || "Odrzucono komendę: brak autoryzacji głosowej.";
+                micStatus.textContent = msg;
+                showToast(msg, "error");
+                return true;
+            }
+            const action = command.action;
+            const notify = (text, kind = "info") => {
+                micStatus.textContent = text;
+                showToast(text, kind, 3000);
+            };
+            if (action === "stop_tts") {
+                if (!command.executed_on_server) await stopVoice();
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                notify(command.message || "Zatrzymano odtwarzanie głosu.", "success");
+            } else if (action === "stop_generation") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                await stopVoice();
+                notify("Przerwano generowanie odpowiedzi.", "success");
+            } else if (action === "new_chat") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                    await stopVoice();
+                    newChat(true);
+                } else {
+                    newChat();
+                }
+                notify("Rozpoczęto nową rozmowę.", "success");
+            } else if (action === "tts_on" || action === "tts_off") {
+                const enabled = action === "tts_on";
+                settings.tts_enabled = enabled;
+                const checkbox = $("tts-enabled");
+                if (checkbox) checkbox.checked = enabled;
+                if (!command.executed_on_server) {
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ tts_enabled: enabled }),
+                    }).catch(() => {});
+                }
+                notify(
+                    command.message || (enabled ? "Włączono czytanie odpowiedzi." : "Wyłączono czytanie odpowiedzi."),
+                    "success"
+                );
+            } else if (action === "theme_dark" || action === "theme_light" || action === "theme_toggle") {
+                const current = document.documentElement.getAttribute("data-theme");
+                const target = action === "theme_toggle"
+                    ? (current === "dark" ? "light" : "dark")
+                    : (action === "theme_dark" ? "dark" : "light");
+                applyTheme(target, true);
+                notify(target === "dark" ? "Włączono motyw ciemny." : "Włączono motyw jasny.", "success");
+            } else if (action === "open_settings") {
+                activateView("settings");
+                notify("Otwarto ustawienia.");
+            } else if (action === "open_chat") {
+                activateView("chat");
+                notify("Powrót do rozmowy.");
+            } else if (action === "retry_response") {
+                if (activeChatId && !streaming) {
+                    notify("Ponawiam odpowiedź…");
+                    await retryLastResponse();
+                } else {
+                    notify("Brak przerwanej lub aktywnej odpowiedzi do ponowienia.");
+                }
+            } else if (action === "start_listening") {
+                if (!recording && settings.audio_enabled !== false) {
+                    micButton.click();
+                } else {
+                    notify("Mikrofon już nasłuchuje.");
+                }
+            } else if (action === "stop_listening") {
+                if (recording) {
+                    micButton.click();
+                } else {
+                    notify("Mikrofon jest wyłączony.");
+                }
+            } else if (action === "approval_allow" || action === "approval_deny") {
+                if (currentApprovalId) {
+                    const decision = action === "approval_allow" ? "allow_once" : "deny";
+                    await resolveApproval(decision);
+                    notify(action === "approval_allow" ? "Zezwolono na użycie narzędzia." : "Odmówiono użycia narzędzia.");
+                } else {
+                    notify("Brak oczekującej zgody na narzędzie.");
+                }
+            } else if (action === "exit_app") {
+                notify("Komenda wyjścia z aplikacji działa wyłącznie w trybie CLI.");
+            } else {
+                return false;
+            }
+            return true;
+        }
+
         micButton.addEventListener("click", async () => {
             if (!recording) {
                 try {
@@ -3425,8 +3530,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             resetMic();
             micStatus.textContent = "Rozpoznawanie mowy…";
             try {
-                const { text } = await api("/api/stt/stop", { method: "POST" });
+                const { text, command } = await api("/api/stt/stop", { method: "POST" });
                 micStatus.textContent = "";
+                if (command && command.matched) {
+                    await executeVoiceCommand(command);
+                    return;
+                }
                 if (!text || !text.trim()) {
                     micStatus.textContent = "Nie rozpoznano mowy.";
                     return;
@@ -3853,8 +3962,10 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             renderAllowedDirectories();
             $("tts-enabled").checked = !audioOff && Boolean(settings.tts_enabled);
             $("stt-auto-send").checked = !audioOff && Boolean(settings.stt_auto_send);
+            $("voice-control-enabled").checked = !audioOff && settings.voice_control_enabled !== false;
             $("tts-enabled").disabled = audioOff;
             $("stt-auto-send").disabled = audioOff;
+            $("voice-control-enabled").disabled = audioOff;
             $("stop-voice").style.display = audioOff ? "none" : "inline-flex";
             resetMic();
             showHistory.checked = settings.show_history !== false;
@@ -4276,6 +4387,7 @@ const changes = {
 
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
+                voice_control_enabled: $("voice-control-enabled").checked,
                 theme: themeSelect.value,
                 show_history: showHistory.checked,
             };

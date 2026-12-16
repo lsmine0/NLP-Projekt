@@ -403,6 +403,7 @@ class SettingsStore:
             "max_age_days": 30,
             "tts_enabled": False,
             "stt_auto_send": False,
+            "voice_control_enabled": True,
             "stt_model": "base",
             "stt_device": None,
             "stt_input_device": None,

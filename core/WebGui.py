@@ -32,7 +32,8 @@ from core.Interactions import InteractionBroker
 from core.AuditLog import AuditLog
 from core.ToolPolicy import DEFAULT_RISK_POLICIES, RISK_LABELS, normalize_policy
 from core.ModelProvider import get_model_names
-from dataclasses import dataclass, field
+from core.VoiceControl import VoiceCommandResult, VoiceControl
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
 
@@ -55,6 +56,7 @@ audio_enabled: bool = True
 sessions: dict[str, AgentBase] = {}
 interaction_broker: InteractionBroker = None  # type: ignore[assignment]
 audit_log: AuditLog = None  # type: ignore[assignment]
+voice_control: VoiceControl | None = None
 
 
 @dataclass
@@ -72,6 +74,7 @@ class ApiState:
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     setup_service: Any = None
+    voice_control: VoiceControl | None = None
 
 
 def _runs(state) -> dict:
@@ -94,7 +97,8 @@ def _state(request=None):
                            agent_factory=agent_factory, audio_enabled=audio_enabled,
                            sessions=sessions, runtime=None,
                            interaction_broker=interaction_broker,
-                           audit_log=audit_log)
+                           audit_log=audit_log,
+                           voice_control=voice_control)
 
 
 
@@ -133,6 +137,10 @@ class SetupApiKeyRequest(BaseModel):
 
 class SpeakRequest(BaseModel):
     text: str
+
+
+class VoiceCommandRequest(BaseModel):
+    text: str = ""
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -1675,6 +1683,53 @@ def stt_start(request: Request = None):
         return error(str(exc), 500)
 
 
+def _voice_control(state) -> VoiceControl:
+    vc = getattr(state, "voice_control", None)
+    return vc if vc is not None else VoiceControl()
+
+
+def _voice_control_enabled(state) -> bool:
+    settings_store = getattr(state, "settings_store", None)
+    if settings_store is None:
+        return True
+    try:
+        return bool(settings_store.get().get("voice_control_enabled", True))
+    except Exception:
+        return True
+
+
+def _execute_server_voice_command(state, result: VoiceCommandResult) -> VoiceCommandResult:
+    if not result.matched or not result.authorized:
+        return result
+    if result.action == "stop_tts":
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Zatrzymano odtwarzanie głosu.",
+        )
+    if result.action == "tts_on":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": True})
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Włączono czytanie odpowiedzi na głos.",
+        )
+    if result.action == "tts_off":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": False})
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Wyłączono czytanie odpowiedzi na głos.",
+        )
+    return result
+
+
 @router.post("/api/stt/stop")
 def stt_stop(request: Request = None):
     state = _state(request)
@@ -1682,9 +1737,58 @@ def stt_stop(request: Request = None):
     if not state.audio_enabled:
         return error('Obsługa audio jest wyłączona.', 503)
     try:
-        return {"text": stt.stop()}
+        text = stt.stop()
     except Exception as exc:
         return error(str(exc), 500)
+
+    audio, sample_rate = (
+        stt.get_last_audio()
+        if callable(getattr(stt, "get_last_audio", None))
+        else (None, 16_000)
+    )
+    cmd = _voice_control(state).handle(
+        text,
+        audio=audio,
+        sample_rate=sample_rate,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
+    except Exception as exc:
+        return error(str(exc), 500)
+    return {
+        "text": text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.post("/api/voice/command")
+def voice_command(req: VoiceCommandRequest, request: Request = None):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+    cmd = _voice_control(state).handle(
+        req.text,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
+    except Exception as exc:
+        return error(str(exc), 500)
+    return {
+        "text": req.text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.get("/api/voice/commands")
+def list_voice_commands(request: Request = None):
+    state = _state(request)
+    return {
+        "enabled": _voice_control_enabled(state),
+        "audio_enabled": state.audio_enabled,
+        "commands": _voice_control(state).list_commands(),
+    }
 
 
 @router.post("/api/tts/speak")
@@ -1767,6 +1871,7 @@ def create_app(*, runtime=None, runtime_factory=None):
                 interaction_broker=(getattr(current, 'interaction_broker', None)
                                     or InteractionBroker()),
                 audit_log=(getattr(current, 'audit_log', None) or AuditLog(None)),
+                voice_control=(getattr(current, 'voice_control', None) or VoiceControl()),
             )
             application.state.api = state
             # Cleanup uses this app's state, not the compatibility globals.

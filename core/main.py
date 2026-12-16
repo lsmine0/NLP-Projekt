@@ -46,6 +46,7 @@ from core.ModelProvider import ModelProvider, create_provider, get_model_names
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
+from core.VoiceControl import VoiceControl
 
 
 class StartupError(RuntimeError):
@@ -96,6 +97,7 @@ class AppRuntime:
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
     setup_service: ModelSetupService | None = None
+    voice_control: VoiceControl | None = None
     _api_key_state: dict[str, str | None] = field(
         default_factory=lambda: {"value": None}, repr=False
     )
@@ -181,6 +183,7 @@ CONFIG_DESCRIPTIONS: dict[str, str] = {
     "max_age_days": "Maksymalny wiek zapisanych rozmów w dniach (np. 30)",
     "tts_enabled": "Automatyczne czytanie odpowiedzi na głos (true / false)",
     "stt_auto_send": "Automatyczne wysyłanie tekstu po nagraniu głosu (true / false)",
+    "voice_control_enabled": "Sterowanie interfejsem aplikacji za pomocą komend głosowych (true / false)",
     "theme": "Motyw kolorystyczny GUI (dark / light)",
     "show_history": "Pokazywanie paska historii rozmów w GUI (true / false)",
     "tool_policies": "Nadpisania polityk narzędzi {nazwa: allow|ask|deny}",
@@ -516,6 +519,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
         setup_service=setup_service,
+        voice_control=VoiceControl(),
         _api_key_state=api_key_state,
     )
 
@@ -601,6 +605,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
+                          voice_control=VoiceControl(),
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
                           _api_key_state=api_key_state)
     except Exception:
