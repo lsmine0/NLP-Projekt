@@ -613,4 +613,11 @@ def test_whisper_typos_and_wake_prefixes_without_false_positives() -> None:
 
     assert vc.match("Zgoda.").action == "approval_allow"
     assert vc.match("Zatrzymaj.").action == "stop_tts"
+    assert vc.match("Zatrzymaj na słuch.").action == "stop_listening"
+    assert vc.match("zatrzymaj na słuchiewanie.").action == "stop_listening"
+    assert vc.match("stop wakeworld").action == "stop_listening"
+    assert vc.match("stop wake word").action == "stop_listening"
+    assert vc.match("zatrzymaj słuch").action == "stop_listening"
+    assert vc.match("włącz wake word").action == "start_listening"
     assert vc.match("nowy kot").matched is False
+    assert vc.match("nowy czat proszę").matched is False

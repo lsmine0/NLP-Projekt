@@ -316,10 +316,17 @@ DEFAULT_VOICE_COMMANDS: tuple[VoiceCommandSpec, ...] = (
         phrases=(
             "sluchaj",
             "wlacz nasluchiwanie",
+            "wlacz nasluch",
+            "wlacz wybudzanie",
+            "wlacz wake word",
+            "wlacz wakeword",
             "zacznij nasluchiwanie",
             "wlacz mikrofon",
             "listen",
             "start listening",
+            "start wake word",
+            "enable wake word",
+            "wake word on",
             "enable microphone",
             "turn on microphone",
             "mic on",
@@ -337,8 +344,25 @@ DEFAULT_VOICE_COMMANDS: tuple[VoiceCommandSpec, ...] = (
             "wylacz mikrofon",
             "zatrzymaj nasluchiwanie",
             "zatrzymaj rozpoznawanie",
+            "zatrzymaj nasluch",
+            "zakoncz nasluch",
+            "wylacz nasluch",
+            "zatrzymaj sluch",
+            "przestan nasluchiwac",
+            "nie sluchaj",
+            "koniec nasluchiwania",
+            "koniec nasluchu",
+            "wylacz wybudzanie",
+            "zatrzymaj wybudzanie",
+            "wylacz wake word",
+            "zatrzymaj wake word",
             "stop listening",
             "stop recognition",
+            "stop wake word",
+            "stop wakeword",
+            "disable wake word",
+            "wake word off",
+            "stop wake",
             "disable microphone",
             "turn off microphone",
             "mic off",
@@ -493,20 +517,35 @@ class VoiceControl:
                     confidence=1.0,
                 )
 
-        # 2. Ostrożne dopasowanie przybliżone dla drobnych literówek Whispera.
+        # 2. Ostrożne dopasowanie przybliżone dla drobnych literówek Whispera
+        #    (w tym rozbitych złożeń typu „na słuchiwanie” zamiast „nasłuchiwanie”).
         best_ratio = 0.0
         best_entry: tuple[VoiceCommandSpec, str] | None = None
+        split_threshold = max(self.fuzzy_threshold, 0.88)
         for candidate in candidates:
             if len(candidate) < 5:
                 continue
             cand_words = len(candidate.split())
+            cand_compact = candidate.replace(" ", "")
             for norm_phrase, entry in self._phrase_map.items():
                 if len(norm_phrase) < 5:
                     continue
-                if cand_words != len(norm_phrase.split()):
+                phrase_words = len(norm_phrase.split())
+                if cand_words == phrase_words:
+                    ratio = SequenceMatcher(None, candidate, norm_phrase).ratio()
+                    threshold = self.fuzzy_threshold
+                elif (
+                    abs(cand_words - phrase_words) == 1
+                    and len(cand_compact) >= 8
+                    and len(norm_phrase.replace(" ", "")) >= 8
+                ):
+                    ratio = SequenceMatcher(
+                        None, cand_compact, norm_phrase.replace(" ", "")
+                    ).ratio()
+                    threshold = split_threshold
+                else:
                     continue
-                ratio = SequenceMatcher(None, candidate, norm_phrase).ratio()
-                if ratio >= self.fuzzy_threshold and ratio > best_ratio:
+                if ratio >= threshold and ratio > best_ratio:
                     best_ratio = ratio
                     best_entry = entry
 
