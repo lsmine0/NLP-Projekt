@@ -237,10 +237,15 @@ class ChatStore:
         return self.directory / f"{safe_id}.json"
 
     def create(self, title: str = DEFAULT_TITLE) -> dict:
+        now = _now()
         chat = {
             "id": uuid.uuid4().hex,
             "title": title,
-            "updated_at": _now(),
+            "updated_at": now,
+            # Znacznik ostatnio ukończonej generacji i ostatniego „przeczytania”.
+            # GUI używa ich do spinnera generowania i kropki nieprzeczytanej.
+            "generated_at": now,
+            "read_at": now,
             "messages": [],
         }
         _write_json(self._path(chat["id"]), chat)
@@ -250,7 +255,28 @@ class ChatStore:
         path = self._path(chat_id)
         if not path.is_file():
             raise KeyError(chat_id)
-        return json.loads(path.read_text(encoding="utf-8"))
+        chat = json.loads(path.read_text(encoding="utf-8"))
+        # Chaty z przed introdukcji znaczników: traktuj updated_at jako oba.
+        chat.setdefault("generated_at", chat.get("updated_at", ""))
+        chat.setdefault("read_at", chat.get("generated_at", ""))
+        return chat
+
+    def mark_read(self, chat_id: str) -> dict:
+        """Oznacza czat jako przeczytany do ostatnio ukończonej generacji.
+
+        `read_at` nigdy nie cofa się do starszego ts i nie przeskakuje do
+        `updated_at`, więc naprawa Mermaid (rusza tylko `updated_at`) nie
+        tworzy fikcyjnej nieprzeczytanej odpowiedzi.
+        """
+
+        chat = self.get(chat_id)
+        target = chat.get("generated_at") or chat.get("updated_at") or _now()
+        current = chat.get("read_at") or ""
+        if current and current >= target:
+            return chat
+        chat["read_at"] = target
+        _write_json(self._path(chat_id), chat)
+        return chat
 
     def export_chat(
         self,
@@ -274,6 +300,8 @@ class ChatStore:
                         "id": chat["id"],
                         "title": chat["title"],
                         "updated_at": chat["updated_at"],
+                        "generated_at": chat.get("generated_at", chat["updated_at"]),
+                        "read_at": chat.get("read_at", chat.get("generated_at", chat["updated_at"])),
                     })
                 except (OSError, ValueError, KeyError):
                     continue
@@ -288,6 +316,7 @@ class ChatStore:
         content: str,
         attachments: list[str] | None = None,
         tools: list[dict] | None = None,
+        blocks: list[dict] | None = None,
     ) -> dict:
         chat = self.get(chat_id)
         message = {"role": role, "content": content}
@@ -297,8 +326,15 @@ class ChatStore:
             # Presentation metadata only (name/source/risk/status and IDs of images
             # the tool created, #70), never arguments.
             message["tools"] = list(tools)
+        if blocks:
+            # #3: chronologiczna struktura odpowiedzi (bloki thinking/answer/tools) -
+            # GUI renderuje ją w oryginalnej kolejności po przeładowaniu czatu.
+            message["blocks"] = list(blocks)
         chat["messages"].append(message)
-        chat["updated_at"] = _now()
+        stamp = _now()
+        chat["updated_at"] = stamp
+        if role == "assistant":
+            chat["generated_at"] = stamp
         if role == "user" and chat["title"] == DEFAULT_TITLE:
             chat["title"] = content.strip()[:28] or DEFAULT_TITLE
         _write_json(self._path(chat_id), chat)
@@ -329,7 +365,9 @@ class ChatStore:
         if last_user is None:
             raise ValueError("Brak wiadomości użytkownika do ponowienia.")
         if changed:
-            chat["updated_at"] = _now()
+            stamp = _now()
+            chat["updated_at"] = stamp
+            chat["generated_at"] = stamp
             _write_json(self._path(chat_id), chat)
         return {
             "content": str(last_user.get("content") or ""),

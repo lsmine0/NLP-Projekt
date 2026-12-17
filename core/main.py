@@ -94,6 +94,7 @@ class AppRuntime:
     config_locked: bool = False
     _closed: bool = False
     mcp_clients: list[Any] = field(default_factory=list)
+    mcp_handle: Any = None
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
@@ -560,6 +561,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         provider=provider, stt=stt, tts=tts, agent_factory=agent_factory,
         audio_enabled=not args.no_audio, config=config, provider_factory=provider_factory,
         providers=providers, mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+        mcp_handle=mcp_handle,
         attachment_store=attachment_store,
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
@@ -622,9 +624,16 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
     primary = factory(settings_store.get())
     mcp_handle = None
     try:
-        # Headless API opts in explicitly; ordinary API tests/startup stay offline.
-        if config.mcp_config is not None:
-            mcp_handle = build_mcp(tools, settings_store, config_path=str(config.mcp_config))
+        # Runtime API: uchwyt MCP powstaje zawsze (chyba że NLP_NO_MCP=1), żeby
+        # GUI mógł zarządzać listą serwerów przez /api/mcp, nawet gdy pliku
+        # jeszcze nie ma. Start jest offline: brak pliku = brak procesów i
+        # połączeń, więc testy i zwykły API nie wymagają networku ani MCP.
+        if not os.environ.get("NLP_NO_MCP"):
+            mcp_handle = build_mcp(
+                tools,
+                settings_store,
+                config_path=str(config.mcp_config) if config.mcp_config is not None else None,
+            )
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
             endpoint, model = resolve_runtime_settings(settings)
@@ -653,6 +662,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           setup_service=ModelSetupService(data_dir=config.data_dir),
                           voice_control=VoiceControl(),
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+                          mcp_handle=mcp_handle,
                           _api_key_state=api_key_state)
     except Exception:
         if mcp_handle is not None:

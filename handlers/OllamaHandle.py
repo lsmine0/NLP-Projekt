@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Callable, Optional
 from openai import Omit, OpenAI
 from handlers.ToolHandle import ToolHandle, short_tool_description
@@ -56,6 +57,7 @@ class OllamaHandler:
         self.thinking = None
         # #51: jedna probe /api/show per model (capabilities + num_ctx), kasowana w SetModel.
         self._model_info_cache: dict[str, Any] = {}
+        self._empty_probe_at: dict[str, float] = {}
         self._thinking_map_cache: dict[str, Any] = {}
         self._tools_map_cache: dict[str, Any] = {}
         # Trwały cache mapy vision per model (per provider, not cleared on SetModel):
@@ -100,6 +102,7 @@ class OllamaHandler:
             )
         # #51: stary cache metadanych (capabilities/vision, num_ctx) jest nieaktualny.
         self._model_info_cache.clear()
+        self._empty_probe_at.clear()
         self.model = name
         Logger.printInfo(f"Model {name} set on endpoint.")
         return True
@@ -135,10 +138,21 @@ class OllamaHandler:
         cached = self._model_info_cache.get(self.model)
         if cached is not None:
             return cached
+        # Nieudaną próbę cache'ujemy tylko na krótko (TTL 20 s): poprzednio
+        # pusty wynik zostawał w cache'ie do momentu SetModel(), więc przejściowa
+        # awaria modelu na starcie serwera wyłączała poziomy rozumowania na stałe
+        # (frontend dostawał pustą listę i pokazywał mylnie pełną drabinę).
+        failed_at = self._empty_probe_at.get(self.model)
+        if failed_at is not None and time.monotonic() - failed_at < 20.0:
+            return {}
         info = self._FetchModelInfo(self.model)
         if not isinstance(info, dict):
             info = {}
-        self._model_info_cache[self.model] = info
+        if info:
+            self._model_info_cache[self.model] = info
+            self._empty_probe_at.pop(self.model, None)
+        else:
+            self._empty_probe_at[self.model] = time.monotonic()
         return info
 
     @staticmethod
@@ -147,24 +161,51 @@ class OllamaHandler:
 
     _REASONING_LEVEL_DISABLED = ("none", "off", "disabled", "false", "null")
 
+    # Canonical low->high ladder used to sort extracted effort levels (the
+    # frontend re-sorts with the same ladder, so this only gives the backend a
+    # deterministic order).
+    _REASONING_EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+
     @staticmethod
-    def _effort_map_from_chat_template(template: Any) -> dict:
-        """Parse the effort_map from a chat template into {name: numeric_value}."""
-        if not isinstance(template, str):
-            return {}
-        match = re.search(r'effort_map\s*=\s*\{([^}]*)\}', template, re.DOTALL)
-        if not match:
-            return {}
-        values: dict = {}
-        for key, num in re.findall(r'"([^"]+)"\s*:\s*([0-9.]+)', match.group(1)):
-            name = key.strip().lower()
-            if not name or name in OllamaHandler._REASONING_LEVEL_DISABLED:
-                continue
-            try:
-                values[name] = float(num)
-            except ValueError:
-                continue
-        return values
+    def _parse_reasoning_levels(template: Any) -> list:
+        """Extract the ENABLED reasoning effort level names from a chat template.
+
+        Two declaration formats are supported:
+          1. effort_map = {"low": 1, "high": 2, ...}                    (numeric dict)
+          2. reasoning_effort not in ('xhigh', 'high', 'low', 'off')    (Jinja2 tuple)
+
+        Disabled keywords ('off'/'none'/...) are removed and the rest is sorted
+        low->high. Returns [] when the template declares no reasoning levels.
+
+        Note: the disable keyword is NOT taken from the template - the OpenAI
+        compatible API layer validates reasoning_effort against the standard
+        set (none/minimal/low/medium/high/max/xhigh) and rejects template
+        values like 'off', so _Prepare sends "none" for OFF.
+        """
+        if not isinstance(template, str) or not template.strip():
+            return []
+        raw: list = []
+        # Format 1: effort_map dict {name: numeric}.
+        m = re.search(r'effort_map\s*=\s*\{([^}]*)\}', template, re.DOTALL)
+        if m:
+            raw = [k.strip().lower() for k in
+                   re.findall(r"['\"]?([A-Za-z][\w.-]*)['\"]?\s*:\s*[0-9.]+", m.group(1))]
+        # Format 2: Jinja2 tuple `reasoning_effort [not] in ('a', 'b', ...)`.
+        if not raw:
+            m = re.search(r"reasoning_effort\s+(?:not\s+)?in\s*\(([^)]*)\)", template)
+            if m:
+                raw = [v.strip().lower() for v in
+                       re.findall(r"['\"]([^'\"]+)['\"]", m.group(1))]
+        if not raw:
+            return []
+        disabled = set(OllamaHandler._REASONING_LEVEL_DISABLED)
+        levels: list = []
+        for name in raw:
+            if name and name not in disabled and name not in levels:
+                levels.append(name)
+        order = OllamaHandler._REASONING_EFFORT_ORDER
+        levels.sort(key=lambda n: order.index(n) if n in order else len(order))
+        return levels
 
     def _props_matches_target(self, props, target) -> bool:
         """Czy /props opisuje zaproszonego modelu (w.l.b.): props opisują TYLKO
@@ -234,12 +275,12 @@ class OllamaHandler:
                 info["modalities"] = modalities
             if isinstance(caps, dict):
                 info["chat_template_caps"] = caps
-            # chat_template содержит effort_map - ekstrahujemy pełną listę
-            # poziomów rozumowania po umyśleniu rządu najlepiej; według niej
-            # decydujemy, które opcje wyrenderuje strona (minimal/pobyt/xhigh/max).
-            effort_map = self._effort_map_from_chat_template(props.get("chat_template"))
-            if effort_map:
-                levels = [name for name, _ in sorted(effort_map.items(), key=lambda kv: kv[1])]
+            # The chat template declares the supported reasoning efforts either
+            # as an `effort_map = {...}` dict or inline in a Jinja2 guard such as
+            # `reasoning_effort not in ('xhigh', 'high', 'low', 'off')`. Parse both
+            # so the rendered ladder (and the disable keyword) is correct.
+            levels = self._parse_reasoning_levels(props.get("chat_template"))
+            if levels:
                 info["thinking"] = {"supported": True, "values": levels}
             return info
         except Exception as exc:
@@ -253,22 +294,48 @@ class OllamaHandler:
         return list(capabilities) if isinstance(capabilities, (list, tuple)) else []      
 
     def GetThinking(self):
+        if not self.model:
+            # No model selected yet - avoid the noisy "Get info on Invalid model"
+            # error from GetModelInfo(); there is simply no thinking info to give.
+            return None
         return self.GetModelInfo().get("thinking")
 
     def SetThinking(self, level):
         thinking_info = self.GetThinking()
 
         if thinking_info is None:
-            if level is not None:
-                Logger.printError(f"Model does not support thinking.")
-                return
+            # Model nie raportuje wsparcia rozumowania - nie ma czego ustawiać.
             self.thinking = None
             return
 
-        supported = thinking_info["values"]
+        # Jawne wyłączenie (None / pusty string / "none" / "off" / False) zapisujemy
+        # jako False, dzięki czemu _Prepare wyśle reasoning_effort="none" (i
+        # think=false) zamiast pominąć parametr i zostawić modelowi domyślne -
+        # często włączone - rozumowanie. Wcześniej "off" mapowało się na None i
+        # parametr w ogóle nie trafiał do modelu, więc "Wyłączone" nie działało.
+        if level is False or level is None or (
+            isinstance(level, str)
+            and level.strip().lower() in ("", "none", "off", "disabled", "false", "null")
+        ):
+            self.thinking = False
+            return
 
-        if level not in supported and level is not None:
-            Logger.printWarning(f"Unsupported thinking level.")
+        supported = [
+            str(value).strip().lower()
+            for value in (thinking_info.get("values") or [])
+            if str(value).strip()
+        ]
+        normalized = str(level).strip().lower()
+        if supported and normalized not in supported:
+            # Ladder bieżącego modelu nie zawiera tego poziomu (np. po przełączeniu
+            # modelu). Pasek rozumowania w GUI pokazuje wtedy "Wyłączone" (index 0),
+            # więc traktujemy to jak jawne wyłączenie - inaczej pasek i zachowanie
+            # modelu rozjedzą się ("Wyłączone" nie wyłącza naprawdę).
+            Logger.printWarning(
+                f"Poziom rozumowania {level!r} nieobsługiwany przez bieżący model - wyłączam."
+            )
+            self.thinking = False
+            return
 
         self.thinking = level
 
@@ -357,6 +424,7 @@ class OllamaHandler:
         self._thinking_map_cache.clear()
         self._tools_map_cache.clear()
         self._model_info_cache.clear()
+        self._empty_probe_at.clear()
 
     @staticmethod
     def _tools_from_info(info) -> Optional[bool]:
@@ -440,9 +508,19 @@ class OllamaHandler:
         cached = self._model_info_cache.get(target)
         if cached is not None:
             return cached
+        # Ten sam TTL co w GetModelInfo: pusty wynik (nieudana próba) nie może
+        # zostać w cache'ie na stałe, inaczej przejściowa awaria serwera modelów
+        # blokuje metadane (vision/thinking/tools/reasoning) do czasu SetModel.
+        failed_at = self._empty_probe_at.get(target)
+        if failed_at is not None and time.monotonic() - failed_at < 20.0:
+            return {}
         info = self._FetchModelInfo(target)
         cached = info if isinstance(info, dict) else {}
-        self._model_info_cache[target] = cached
+        if cached:
+            self._model_info_cache[target] = cached
+            self._empty_probe_at.pop(target, None)
+        else:
+            self._empty_probe_at[target] = time.monotonic()
         return cached
 
     def GetThinkingMap(self, model_names, preferred=None) -> dict:
@@ -727,6 +805,10 @@ class OllamaHandler:
             extra_body["think"] = thinking
             # Endpoint /v1 Ollamy ignoruje "think" - steruje się nim przez reasoning_effort.
             if thinking is False:
+                # "none" is the OpenAI-standard disable value that API layers
+                # validate against (the chat template's own 'off' keyword is
+                # rejected with HTTP 400 by e.g. unsloth-studio) and it verifiably
+                # stops reasoning_content chunks on the model server.
                 extra_body["reasoning_effort"] = "none"
             elif isinstance(thinking, str):
                 extra_body["reasoning_effort"] = thinking

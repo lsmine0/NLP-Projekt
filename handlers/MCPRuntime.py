@@ -432,6 +432,21 @@ class MCPRuntime:
             task = self._tasks.get(name)
             return task is not None and not task.done() and name not in self._dead
 
+    def stop(self, name: str, timeout: float = 5.0) -> bool:
+        """Zamyka połączenie z jednym serwerem (intencjonalnie, bez błędu)."""
+        with self._lock:
+            if self._closed:
+                return False
+            known = name in self._tasks or name in self._queues
+        if not known:
+            return False
+        self._request_stop(name)
+        self._wait_for_stop(name, timeout=timeout)
+        with self._lock:
+            self._dead.pop(name, None)
+            self._intentional_stop.discard(name)
+        return True
+
     # ------------------------------------------------------------------
     # Zatrzymywanie pojedynczego serwera
     # ------------------------------------------------------------------

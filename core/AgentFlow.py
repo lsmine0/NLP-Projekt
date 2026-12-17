@@ -665,6 +665,25 @@ class AgentFlow:
             "risk": list(prepared.risk),
         }
 
+    TOOL_RESULT_PREVIEW_LIMIT = 8000
+
+    def _ToolResultPreview(self, raw_result) -> dict:
+        """Fragment wyjścia narzędzia do zdarzenia tool_result.
+
+        GUI pokazuje go w podglądzie po kliknięciu pigułki narzędzia. Bardzo
+        długie wyjścia obcinamy - pełny wynik i tak trafia do kontekstu modelu
+        przez _AddToolResult.
+        """
+        if raw_result is None:
+            return {}
+        text = raw_result if isinstance(raw_result, str) else json.dumps(
+            raw_result, ensure_ascii=False
+        )
+        limit = self.TOOL_RESULT_PREVIEW_LIMIT
+        if len(text) > limit:
+            text = text[:limit] + f"\n… [obcięto {len(text) - limit} znaków]"
+        return {"result": text}
+
     def _CreatedAttachments(self, prepared: PreparedToolCall, raw_result: str) -> list[dict]:
         """Metadane załączników utworzonych przez narzędzie - do zdarzenia tool_result (#70).
 
@@ -1250,6 +1269,7 @@ class AgentFlow:
                     "server": None,
                     "risk": [],
                     "status": "ok" if self._ToolSucceeded(raw_result) else "error",
+                    **self._ToolResultPreview(raw_result),
                 }
                 self._AddToolResult(call, raw_result)
                 continue
@@ -1270,6 +1290,7 @@ class AgentFlow:
                     "status": "denied",
                     "code": code,
                     **self._ToolFields(prepared),
+                    **self._ToolResultPreview(raw_result),
                 }
                 self._AddToolResult(call, raw_result)
                 continue
@@ -1350,6 +1371,7 @@ class AgentFlow:
                             "code": code,
                             "approval_id": approval_id,
                             **self._ToolFields(prepared),
+                            **self._ToolResultPreview(raw_result),
                         }
                         self._AddToolResult(call, raw_result)
                         if cancellation_broker is not None:
@@ -1425,6 +1447,7 @@ class AgentFlow:
                 "approval_id": approval_id,
                 "duration_ms": duration_ms,
                 **self._ToolFields(prepared),
+                **self._ToolResultPreview(raw_result),
             }
             created = self._CreatedAttachments(prepared, raw_result) if success else []
             if created:
