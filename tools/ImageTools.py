@@ -14,6 +14,7 @@ OCR (extract_text_ocr) pozostaje follow-upem zgodnie z checklistem #51.
 from __future__ import annotations
 
 import io
+import math
 from typing import Any, Dict, Optional, Tuple
 
 from PIL import Image
@@ -195,6 +196,18 @@ def _load_source(attachment_id: Any):
     return store, chat_id, attachment, data
 
 
+def _only_image_if_lost(attachment_id: Any) -> Any:
+    """Gdy model zgubił albo przekręcił ID, a zdjęcie jest jedno, zwraca jego ID (#98)."""
+    store, chat_id, current = _session_scope()
+    if store is None or chat_id is None:
+        return attachment_id
+    known = [item.id for item in store.list_for_chat(chat_id)]
+    if isinstance(attachment_id, str) and attachment_id.strip() in known:
+        return attachment_id
+    candidates = current or known  # najpierw zdjęcia z bieżącej wiadomości
+    return candidates[0] if len(candidates) == 1 else attachment_id
+
+
 def _derived_name(source_name: str, suffix: str, extension: str) -> str:
     stem = (source_name or "obraz").rsplit(".", 1)[0] or "obraz"
     return f"{stem}-{suffix}.{extension}"
@@ -260,19 +273,57 @@ def resize_image(attachment_id: str = "", width: Any = None, height: Any = None)
     )
 
 
+def _locate(attachment, description: str):
+    """Ramka opisanego obiektu w pikselach albo słownik błędu (#98).
+
+    Obiektu szuka model w osobnym zapytaniu (AgentFlow.LocateObject), dostępnym dla
+    narzędzia przez zakres sesji. Krawędzie zaokrąglamy na zewnątrz, żeby nie obciąć obiektu.
+    """
+    locate = (current_tool_session() or {}).get("locate_object")
+    if not callable(locate):
+        return _failure("Wskazywanie obiektu opisem nie jest dostępne w tej sesji.")
+    try:
+        found = locate(attachment.id, description)
+    except Exception:  # błąd providera - bez szczegółów połączenia w wyniku narzędzia
+        return _failure("Nie udało się ustalić położenia obiektu: błąd modelu.")
+    if found is None:
+        return _failure(f"Nie znaleziono na obrazie: {description}. Nic nie wycięto.")
+    x0, y0, x1, y1 = found
+    return (
+        math.floor(x0 * attachment.width), math.floor(y0 * attachment.height),
+        math.ceil(x1 * attachment.width), math.ceil(y1 * attachment.height),
+    )
+
+
 def crop_image(
     attachment_id: str = "",
     left: Any = None,
     top: Any = None,
     right: Any = None,
     bottom: Any = None,
+    object: Any = "",
 ) -> Dict[str, Any]:
-    """Tworzy nowy załącznik z prostokątem (left, top, right, bottom) obrazu.
+    """Tworzy nowy załącznik z obiektem albo prostokątem (left, top, right, bottom) obrazu.
+
+    object: opis tego, co wyciąć; ramkę ustala wtedy osobne zapytanie do modelu, a
+    podane obok współrzędne są pomijane (#98). Użyta ramka wraca w wyniku jako box_px.
 
     Współrzędne w pikselach od lewego górnego rogu; right i bottom są wyłączne,
     więc wynik ma (right - left) x (bottom - top) px. Prostokąt musi mieścić się
     w obrazie - nic nie jest po cichu przycinane do granic.
     """
+    description = object.strip() if isinstance(object, str) else ""
+    if description:
+        attachment_id = _only_image_if_lost(attachment_id)
+        loaded = _load_source(attachment_id)
+        if isinstance(loaded, dict):
+            return loaded
+        box = _locate(loaded[2], description)
+        if isinstance(box, dict):
+            return box
+        left, top, right, bottom = box
+    elif left is None and top is None and right is None and bottom is None:
+        return _failure("Podaj object (co wyciąć) albo left, top, right i bottom w pikselach.")
     try:
         box = tuple(
             _int_param(name, value, minimum=0)
@@ -295,10 +346,13 @@ def crop_image(
     with Image.open(io.BytesIO(data)) as image:
         image.load()
         cropped = image.crop(box)
-    return _save_result(
+    result = _save_result(
         store, chat_id, source, cropped,
         suffix=f"crop-{x0}-{y0}-{x1}-{y1}", operation="crop",
     )
+    if result["success"]:
+        result["box_px"] = list(box)
+    return result
 
 
 IMAGE_TOOL_DEFINITIONS: list = [
@@ -360,9 +414,12 @@ IMAGE_TOOL_DEFINITIONS: list = [
     {
         "name": "crop_image",
         "description": (
-            "Crops an image attachment of the CURRENT chat to the rectangle "
-            "(left, top, right, bottom) and saves the result as a NEW attachment (the "
-            "original is kept). Coordinates are pixels from the top-left corner; right "
+            # Model widzi tylko pierwsze 60 znaków (SHORT_DESCRIPTION_LIMIT).
+            "Cuts out of an image: object=what to cut, or a pixel box. "
+            "Give object (a short description, e.g. 'the red mug') and the box is found "
+            "automatically; give left, top, right and bottom only when the user named "
+            "exact pixels. Works on an image attachment of the CURRENT chat and saves the "
+            "result as a NEW attachment (the original is kept). Coordinates are pixels from the top-left corner; right "
             "and bottom are exclusive, so the result is (right-left) x (bottom-top) px. "
             "The rectangle must lie inside the image."
         ),
@@ -371,12 +428,19 @@ IMAGE_TOOL_DEFINITIONS: list = [
                 "type": "string",
                 "description": "32-character hex attachment id from this chat (see list_attachments).",
             },
+            "object": {
+                "type": "string",
+                "description": (
+                    "What to cut out, in the user's words, including its position if "
+                    "given, e.g. 'face of the person on the left'."
+                ),
+            },
             "left": {"type": "integer", "description": "Left edge in pixels (inclusive, >= 0)."},
             "top": {"type": "integer", "description": "Top edge in pixels (inclusive, >= 0)."},
             "right": {"type": "integer", "description": "Right edge in pixels (exclusive, <= image width)."},
             "bottom": {"type": "integer", "description": "Bottom edge in pixels (exclusive, <= image height)."},
         },
-        "required": ["attachment_id", "left", "top", "right", "bottom"],
+        "required": ["attachment_id"],
         "risk": ("write",),
     },
 ]

@@ -93,17 +93,19 @@ def test_tool_prompt_never_lists_registered_tools() -> None:
 
 
 def test_tool_prompt_is_bounded_regardless_of_registry_size() -> None:
-    """Rejestr z jednym i z dwudziestoma toolami daje prompt tej samej długości."""
+    """Rejestr nie powiela opisów, a instrukcja wyszukiwania pozostaje ograniczona."""
     minimal = build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False,
+        images=False, interactions=False, peripherals=False,
     )
     full = build_tools(workspace_dir=".")
 
     assert len(minimal.get_tools_list()) == 1  # tylko list_tools
     assert len(full.get_tools_list()) > 20
-    assert build_tool_prompt(minimal, {}) == build_tool_prompt(full, {})
     prompt = build_tool_prompt(full, {})
+    assert "`search_in_files`" in prompt
+    full.delete_tool("search_in_files")
+    assert build_tool_prompt(minimal, {}) == build_tool_prompt(full, {})
     assert "Finds files in a directory" not in prompt
     assert "Case-insensitive filename pattern" not in prompt
     assert len(prompt) < 1200

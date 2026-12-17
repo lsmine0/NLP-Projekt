@@ -13,6 +13,7 @@ def build_tools(
     images: bool = True,
     interactions: bool = True,
     meta: bool = True,
+    peripherals: bool = True,
     workspace_dir=None,
     allowed_dirs: Iterable[str | Path] | None = None,
     policy_overrides: dict[str, str] | None = None,
@@ -31,6 +32,10 @@ def build_tools(
     discover its own registry (names, short descriptions and - on request - full
     parameter details). It is infrastructure rather than a feature group, so it
     stays on by default even when every other group is disabled.
+
+    ``peripherals`` registers brightness, screenshot, system volume and printing
+    tools. Optional dependencies are imported lazily inside the tools, so a
+    missing package never prevents the registry from being built.
     """
 
     roots: list[str | Path] = []
@@ -88,4 +93,16 @@ def build_tools(
         from tools.InteractionTools import register_interaction_tools
 
         register_interaction_tools(tool_handle)
+    if peripherals:
+        # Jasność, screenshot, głośność i druk (Windows/Linux). Zależności
+        # opcjonalne są importowane leniwie wewnątrz narzędzi.
+        from tools.AudioTools import register_tools as register_audio_tools
+        from tools.DisplayTools import register_tools as register_display_tools
+        from tools.PeripheralCommon import register_capabilities_tool
+        from tools.PrintTools import register_tools as register_print_tools
+
+        register_capabilities_tool(tool_handle)
+        register_display_tools(tool_handle)
+        register_audio_tools(tool_handle)
+        register_print_tools(tool_handle)
     return tool_handle

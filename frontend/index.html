@@ -127,6 +127,7 @@
         html.icons-offline .ph-check::before { content: "✓"; }
         html.icons-offline .ph-x::before { content: "✕"; }
         html.icons-offline .ph-circle-notch::before { content: "◌"; }
+        html.icons-offline .ph-ear::before { content: "👂"; }
 
         aside {
             display: flex;
@@ -798,18 +799,28 @@
 
         #composer-footer {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            row-gap: 6px;
+            column-gap: 10px;
             padding: 0 2px;
-            min-height: 26px;
+            min-height: 30px;
             font-size: 12px;
         }
-        .footer-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+        .footer-right {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            gap: 8px;
+            flex: 0 1 auto;
+            max-width: 100%;
+        }
         .composer-reasoning {
-            display: flex; align-items: center; gap: 9px;
+            display: flex; align-items: center; gap: 8px;
             flex: 0 0 auto;
-            padding-left: 10px; border-left: 1px solid var(--border-color);
+            padding-left: 8px; border-left: 1px solid var(--border-color);
         }
         .composer-reasoning[hidden] { display: none; }
         .composer-reasoning .reasoning-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
@@ -909,29 +920,34 @@
         .footer-left {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 8px;
+            flex: 1 1 200px;
             min-width: 0;
+            max-width: 100%;
         }
         .connection {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 3px 8px;
+            padding: 2px 8px;
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: 7px;
             color: var(--text-muted);
             white-space: nowrap;
+            min-width: 0;
+            max-width: 100%;
         }
-        .picker.quick { flex: 0 1 auto; min-width: 150px; max-width: 320px; }
-        .picker.quick .picker-btn { background: transparent; border: 0; box-shadow: none; color: inherit; height: 30px; font-size: 12.5px; font-weight: 500; padding: 0 6px 0 2px; border-radius: 7px; }
+        .picker.quick { flex: 0 1 240px; min-width: 120px; max-width: 260px; }
+        .picker.quick .picker-btn { background: transparent; border: 0; box-shadow: none; color: inherit; height: 28px; font-size: 12.5px; font-weight: 500; padding: 0 6px 0 2px; border-radius: 7px; }
         .picker.quick .picker-btn:hover:not(:disabled) { background: var(--bg-hover); }
-        .picker.quick .picker-list { right: 0; left: auto; top: auto; bottom: calc(100% + 4px); min-width: 250px; max-height: 280px; }
+        .picker.quick .picker-list { left: 0; right: auto; top: auto; bottom: calc(100% + 4px); min-width: 250px; max-height: 280px; }
         .picker.quick .picker-caret { font-size: 13px; }
         .picker.quick .picker-icons { font-size: 11px; }
         .status-dot {
             width: 8px;
             height: 8px;
+            flex: 0 0 8px;
             border-radius: 50%;
             background: var(--text-muted);
         }
@@ -941,22 +957,39 @@
         .connection.fail { color: var(--danger); }
         #mic-status {
             color: var(--danger);
+            font-size: 12px;
+            padding: 0 2px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        #stop-voice {
+        #mic-status:empty { display: none; }
+        #stop-voice, #wake-word-toggle {
             display: inline-flex;
             align-items: center;
             gap: 6px;
+            height: 28px;
             padding: 4px 10px;
             color: var(--text-secondary);
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: 7px;
             font-size: 12px;
+            white-space: nowrap;
+            flex: 0 0 auto;
         }
         #stop-voice:hover { background: var(--bg-hover); color: var(--danger); }
+        #wake-word-toggle:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent-text); }
+        #wake-word-toggle.active {
+            color: var(--accent-text);
+            background: var(--accent-soft);
+            border-color: var(--accent);
+        }
+        #wake-word-toggle.recording {
+            color: #fff;
+            background: var(--danger);
+            border-color: var(--danger);
+        }
 
         #settings {
             display: none;
@@ -1557,6 +1590,25 @@
             <h3>Głos</h3>
             <label class="check"><input id="tts-enabled" type="checkbox"> Czytaj odpowiedzi na głos</label>
             <label class="check"><input id="stt-auto-send" type="checkbox"> Wysyłaj automatycznie po rozpoznaniu mowy</label>
+            <label class="check"><input id="voice-control-enabled" type="checkbox"> Sterowanie interfejsem komendami głosowymi</label>
+            <p class="settings-hint">Rozpoznawane komendy PL/EN (przechwytywane przed wysłaniem do modelu): „stop”, „przerwij” / „cancel”, „nowy czat” / „new chat”, „włącz/wyłącz głos” / „voice on/off”, „tryb ciemny/jasny” / „dark/light mode”, „ustawienia” / „settings”, „wróć do czatu” / „back to chat”, „ponów odpowiedź” / „retry”.</p>
+            <label class="check"><input id="wake-word-enabled" type="checkbox"> Wybudzanie głosowe („Hey Jarvis”)</label>
+            <label class="field">
+                <span>Model wake word (openWakeWord: np. hey_jarvis lub ścieżka .onnx)</span>
+                <input id="wake-word-model" type="text" placeholder="hey_jarvis">
+            </label>
+            <label class="field">
+                <span>Próg detekcji wake word (0.05–0.99)</span>
+                <input id="wake-word-threshold" type="number" min="0.05" max="0.99" step="0.05" value="0.5">
+            </label>
+            <label class="field">
+                <span>Auto-stop po ciszy (s)</span>
+                <input id="stt-silence-timeout" type="number" min="0.3" max="10" step="0.1" value="1.5">
+            </label>
+            <label class="field">
+                <span>Maksymalny czas nagrania mikrofonu (s)</span>
+                <input id="stt-max-seconds" type="number" min="5" max="300" step="1" value="60">
+            </label>
 
             <button class="primary" id="save-settings" type="button">
                 <i class="ph ph-floppy-disk"></i> Zapisz ustawienia
@@ -1597,9 +1649,11 @@
                             <ul class="picker-list" id="quick-model-list" role="listbox" hidden aria-label="Wybierz model"></ul>
                         </div>
                     </label>
-                    <span id="mic-status" aria-live="polite"></span>
                 </div>
                 <div class="footer-right">
+                    <button id="wake-word-toggle" type="button" title="Przełącz wybudzanie głosowe „Hey Jarvis”">
+                        <i class="ph ph-ear"></i> <span id="wake-word-label">Hey Jarvis: OFF</span>
+                    </button>
                     <button id="stop-voice" type="button" title="Zatrzymaj odczytywanie głosu">
                         <i class="ph ph-speaker-slash"></i> Zatrzymaj głos
                     </button>
@@ -1623,6 +1677,7 @@
                     </div>
                 </div>
             </div>
+            <span id="mic-status" aria-live="polite"></span>
         </div>
     </main>
 
@@ -1951,6 +2006,7 @@
         let currentQuestionId = null;
         let currentQuestionOptions = [];
         let approvalBusy = false;
+        let approvalVoiceRetries = 0;
         let questionBusy = false;
 
         const RISK_POLICY_DEFAULTS = {
@@ -2066,6 +2122,7 @@
         function hideApproval() {
             currentApprovalId = null;
             approvalBusy = false;
+            approvalVoiceRetries = 0;
             $("approval-modal")?.classList.remove("open");
             setModalWarning($("approval-status"), "");
             if (approvalInline) {
@@ -2124,7 +2181,8 @@
             session.className = "btn-danger";
             session.textContent = "Zezwól w sesji";
             session.addEventListener("click", () => resolveApproval("allow_session"));
-            actions.append(deny, once, session);
+            actions.append(deny, once);
+            if (event.allow_session !== false) actions.append(session);
             card.append(actions);
 
             bubble.append(card);
@@ -2134,6 +2192,7 @@
         function showApproval(event, bubble = null) {
             currentApprovalId = event.id;
             approvalBusy = false;
+            approvalVoiceRetries = 0;
             const risk = Array.isArray(event.risk) ? event.risk : [];
             if (approvalInline) {
                 approvalInline.remove();
@@ -2157,8 +2216,15 @@
                 ? JSON.stringify(event.arguments, null, 2)
                 : "Brak argumentów.";
             $("approval-args").textContent = args;
+            $("approval-session").hidden = event.allow_session === false;
             setModalWarning($("approval-status"), "");
             modal.classList.add("open");
+            if (wakeWordRunning && settings.audio_enabled !== false) {
+                const msg = "Słucham decyzji — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów” (albo najpierw „Hey Jarvis”)…";
+                micStatus.textContent = msg;
+                setModalWarning($("approval-status"), msg);
+                api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+            }
         }
 
         async function resolveApproval(decision) {
@@ -3395,7 +3461,45 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             }
         });
 
+        let wakeWordRunning = false;
+        let wakeWordState = "idle";
+        let micAutoStopTimer = null;
+        let voiceEventSource = null;
+
+        function clearMicAutoStop() {
+            if (micAutoStopTimer) {
+                clearTimeout(micAutoStopTimer);
+                micAutoStopTimer = null;
+            }
+        }
+
+        function updateWakeWordUI(status = null) {
+            if (status && typeof status === "object") {
+                if (typeof status.running === "boolean") wakeWordRunning = status.running;
+                if (typeof status.state === "string") wakeWordState = status.state;
+            }
+            const btn = $("wake-word-toggle");
+            const label = $("wake-word-label");
+            const checkbox = $("wake-word-enabled");
+            if (checkbox) checkbox.checked = Boolean(wakeWordRunning);
+            if (!btn || !label) return;
+            const audioOff = settings.audio_enabled === false;
+            btn.style.display = audioOff ? "none" : "inline-flex";
+            btn.classList.toggle("active", wakeWordRunning && wakeWordState !== "recording");
+            btn.classList.toggle("recording", wakeWordRunning && wakeWordState === "recording");
+            if (!wakeWordRunning) {
+                label.textContent = "Hey Jarvis: OFF";
+            } else if (wakeWordState === "recording") {
+                label.textContent = "Słucham…";
+            } else if (wakeWordState === "transcribing") {
+                label.textContent = "Rozpoznaję…";
+            } else {
+                label.textContent = "Hey Jarvis: ON";
+            }
+        }
+
         function resetMic() {
+            clearMicAutoStop();
             recording = false;
             micButton.classList.remove("listening");
             const audioOff = settings.audio_enabled === false;
@@ -3406,6 +3510,132 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             micStatus.textContent = "";
         }
 
+        async function executeVoiceCommand(command) {
+            if (!command || !command.matched) return false;
+            if (command.authorized === false || command.action === "unauthorized") {
+                const msg = command.message || "Odrzucono komendę: brak autoryzacji głosowej.";
+                micStatus.textContent = msg;
+                showToast(msg, "error");
+                return true;
+            }
+            const action = command.action;
+            const notify = (text, kind = "info") => {
+                micStatus.textContent = text;
+                showToast(text, kind, 3000);
+            };
+            if (action === "stop_tts") {
+                if (!command.executed_on_server) await stopVoice();
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                notify(command.message || "Zatrzymano odtwarzanie głosu.", "success");
+            } else if (action === "stop_generation") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                await stopVoice();
+                notify("Przerwano generowanie odpowiedzi.", "success");
+            } else if (action === "new_chat") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                    await stopVoice();
+                    newChat(true);
+                } else {
+                    newChat();
+                }
+                notify("Rozpoczęto nową rozmowę.", "success");
+            } else if (action === "tts_on" || action === "tts_off") {
+                const enabled = action === "tts_on";
+                settings.tts_enabled = enabled;
+                const checkbox = $("tts-enabled");
+                if (checkbox) checkbox.checked = enabled;
+                if (!command.executed_on_server) {
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ tts_enabled: enabled }),
+                    }).catch(() => {});
+                }
+                notify(
+                    command.message || (enabled ? "Włączono czytanie odpowiedzi." : "Wyłączono czytanie odpowiedzi."),
+                    "success"
+                );
+            } else if (action === "theme_dark" || action === "theme_light" || action === "theme_toggle") {
+                const current = document.documentElement.getAttribute("data-theme");
+                const target = action === "theme_toggle"
+                    ? (current === "dark" ? "light" : "dark")
+                    : (action === "theme_dark" ? "dark" : "light");
+                applyTheme(target, true);
+                notify(target === "dark" ? "Włączono motyw ciemny." : "Włączono motyw jasny.", "success");
+            } else if (action === "open_settings") {
+                activateView("settings");
+                notify("Otwarto ustawienia.");
+            } else if (action === "open_chat") {
+                activateView("chat");
+                notify("Powrót do rozmowy.");
+            } else if (action === "retry_response") {
+                if (activeChatId && !streaming) {
+                    notify("Ponawiam odpowiedź…");
+                    await retryLastResponse();
+                } else {
+                    notify("Brak przerwanej lub aktywnej odpowiedzi do ponowienia.");
+                }
+            } else if (action === "start_listening") {
+                if (!wakeWordRunning && settings.audio_enabled !== false) {
+                    try {
+                        const st = await api("/api/voice/wakeword/start", { method: "POST" });
+                        updateWakeWordUI(st);
+                        notify("Włączono wybudzanie głosowe („Hey Jarvis”).", "success");
+                    } catch (_err) {
+                        if (!recording) micButton.click();
+                    }
+                } else if (!recording && settings.audio_enabled !== false) {
+                    micButton.click();
+                } else {
+                    notify("Mikrofon już nasłuchuje.");
+                }
+            } else if (action === "stop_listening") {
+                if (wakeWordRunning) {
+                    await api("/api/voice/wakeword/stop", { method: "POST" }).catch(() => {});
+                    updateWakeWordUI({ running: false, state: "idle" });
+                    notify("Zatrzymano nasłuchiwanie głosowe.", "success");
+                } else if (recording) {
+                    micButton.click();
+                } else {
+                    notify("Nasłuchiwanie jest wyłączone.");
+                }
+            } else if (action === "approval_allow" || action === "approval_allow_session" || action === "approval_deny") {
+                if (currentApprovalId) {
+                    let decision = "deny";
+                    let label = "Odmówiono użycia narzędzia.";
+                    if (action === "approval_allow") {
+                        decision = "allow_once";
+                        label = "Zezwolono na użycie narzędzia.";
+                    } else if (action === "approval_allow_session") {
+                        const sessionHidden = Boolean($("approval-session")?.hidden);
+                        decision = sessionHidden ? "allow_once" : "allow_session";
+                        label = sessionHidden
+                            ? "Zezwolono jednorazowo (zgoda w sesji niedostępna dla tego narzędzia)."
+                            : "Zezwolono na narzędzie w tej sesji.";
+                    }
+                    await resolveApproval(decision);
+                    notify(label, decision === "deny" ? "info" : "success");
+                } else {
+                    notify("Brak oczekującej zgody na narzędzie.");
+                }
+            } else if (action === "exit_app") {
+                notify("Komenda wyjścia z aplikacji działa wyłącznie w trybie CLI.");
+            } else {
+                return false;
+            }
+            return true;
+        }
+
         micButton.addEventListener("click", async () => {
             if (!recording) {
                 try {
@@ -3414,7 +3644,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     micButton.classList.add("listening");
                     micIcon.className = "ph-fill ph-record";
                     micButton.setAttribute("aria-pressed", "true");
-                    micStatus.textContent = "Nagrywanie… kliknij ponownie, aby zakończyć";
+                    const maxSeconds = Math.max(5, Math.min(300, Number(settings.stt_max_seconds || 60)));
+                    micStatus.textContent = `Nagrywanie… kliknij ponownie, aby zakończyć (limit ${maxSeconds}s)`;
+                    clearMicAutoStop();
+                    micAutoStopTimer = setTimeout(() => {
+                        if (recording) {
+                            showToast(`Zatrzymano nagrywanie (limit ${maxSeconds} s).`, "info", 3000);
+                            micButton.click();
+                        }
+                    }, maxSeconds * 1000);
                 } catch (error) {
                     micStatus.textContent = error.message;
                 }
@@ -3423,8 +3661,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             resetMic();
             micStatus.textContent = "Rozpoznawanie mowy…";
             try {
-                const { text } = await api("/api/stt/stop", { method: "POST" });
+                const { text, command } = await api("/api/stt/stop", { method: "POST" });
                 micStatus.textContent = "";
+                if (command && command.matched) {
+                    await executeVoiceCommand(command);
+                    return;
+                }
                 if (!text || !text.trim()) {
                     micStatus.textContent = "Nie rozpoznano mowy.";
                     return;
@@ -3437,6 +3679,167 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 micStatus.textContent = error.message;
             }
         });
+
+        async function toggleWakeWord() {
+            if (settings.audio_enabled === false) return;
+            const btn = $("wake-word-toggle");
+            if (btn) btn.disabled = true;
+            try {
+                if (wakeWordRunning) {
+                    const st = await api("/api/voice/wakeword/stop", { method: "POST" });
+                    updateWakeWordUI(st);
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ wake_word_enabled: false }),
+                    }).catch(() => {});
+                    settings.wake_word_enabled = false;
+                    showToast("Wyłączono wybudzanie głosowe.", "info", 2500);
+                } else {
+                    const st = await api("/api/voice/wakeword/start", { method: "POST" });
+                    updateWakeWordUI(st);
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ wake_word_enabled: true }),
+                    }).catch(() => {});
+                    settings.wake_word_enabled = true;
+                    showToast("Nasłuchuję słowa wybudzającego („Hey Jarvis”)…", "success", 3000);
+                }
+            } catch (error) {
+                updateWakeWordUI({ running: false, state: "idle" });
+                showToast(error.message, "error", 5000);
+                micStatus.textContent = error.message;
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        $("wake-word-toggle").addEventListener("click", toggleWakeWord);
+
+        function connectVoiceEvents() {
+            if (settings.audio_enabled === false || typeof window.EventSource !== "function") return;
+            if (voiceEventSource) {
+                voiceEventSource.close();
+                voiceEventSource = null;
+            }
+            const source = new EventSource("/api/voice/events");
+            voiceEventSource = source;
+            source.onmessage = async (event) => {
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                } catch (_err) {
+                    return;
+                }
+                if (!data || !data.type) return;
+                if (data.type === "status") {
+                    updateWakeWordUI(data);
+                } else if (data.type === "wake_word_detected") {
+                    updateWakeWordUI({ running: true, state: "recording" });
+                    micButton.classList.add("listening");
+                    micStatus.textContent = "Wybudzono („Hey Jarvis”) — mów teraz…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Wybudzono („Hey Jarvis”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…");
+                    }
+                    showToast("Wybudzono: Hey Jarvis", "info", 2000);
+                } else if (data.type === "recording_started") {
+                    updateWakeWordUI({ running: true, state: "recording" });
+                    micButton.classList.add("listening");
+                    micStatus.textContent = "Nagrywanie komendy (zakończy się po ciszy)…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Nagrywanie decyzji… powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”.");
+                    }
+                } else if (data.type === "transcribing") {
+                    updateWakeWordUI({ running: true, state: "transcribing" });
+                    micButton.classList.remove("listening");
+                    micStatus.textContent = "Rozpoznawanie mowy…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Rozpoznawanie decyzji…");
+                    }
+                } else if (data.type === "command_executed") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({
+                        running: data.command?.action === "stop_listening" ? false : true,
+                        state: data.command?.action === "stop_listening" ? "idle" : "listening",
+                    });
+                    if (data.command?.action === "stop_listening") settings.wake_word_enabled = false;
+                    await executeVoiceCommand(data.command);
+                } else if (data.type === "transcript_ready") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    micStatus.textContent = "";
+                    const text = String(data.text || "").trim();
+                    if (!text) return;
+                    if (currentApprovalId) {
+                        const norm = text
+                            .toLowerCase()
+                            .replace(/ł/g, "l")
+                            .normalize("NFD")
+                            .replace(/[\u0300-\u036f]/g, "")
+                            .replace(/[^\w\s]/g, " ")
+                            .replace(/\s+/g, " ")
+                            .trim();
+                        if (/^(hej|hey|hay|hi|ej)?\s*(jarvis|dzarwis|jarwis|garvis)$/.test(norm)) {
+                            setModalWarning($("approval-status"), "Wybudzono („Hey Jarvis”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…");
+                            api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+                            return;
+                        }
+                        if (norm.includes("w sesji") || norm.includes("session")) {
+                            await executeVoiceCommand({ matched: true, action: "approval_allow_session" });
+                            return;
+                        }
+                        const hasNeg = /\b(nie|odm\w*|odrzuc\w*|anuluj\w*|deny|reject|decline|refuse|no)\b/.test(norm);
+                        const hasAllow = /\b([zcs]ezw\w*|pozw\w*|akcept\w*|zatwierdz\w*|zgadzam\w*|zgoda|potwierdz\w*|tak|allow|approve|accept|confirm|yes)\b/.test(norm);
+                        if (hasAllow && !hasNeg) {
+                            await executeVoiceCommand({ matched: true, action: "approval_allow" });
+                            return;
+                        }
+                        if (hasNeg) {
+                            await executeVoiceCommand({ matched: true, action: "approval_deny" });
+                            return;
+                        }
+                        if (approvalVoiceRetries < 3) {
+                            approvalVoiceRetries += 1;
+                            setModalWarning($("approval-status"), `Nie rozpoznano („${text}”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…`);
+                            api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+                        } else {
+                            setModalWarning($("approval-status"), `Nie rozpoznano („${text}”) — powiedz „Hey Jarvis” lub kliknij przycisk powyżej.`);
+                        }
+                        return;
+                    }
+                    if (currentView !== "chat") activateView("chat");
+                    promptInput.value = (promptInput.value + " " + text).trim();
+                    autoResizePrompt();
+                    if (streaming) {
+                        showToast("Model nadal odpowiada — tekst wpisano w pole wiadomości (powiedz „przerwij”, aby zatrzymać).", "info", 4000);
+                        return;
+                    }
+                    composer.requestSubmit();
+                } else if (data.type === "auth_rejected") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    const msg = data.command?.message || "Odrzucono komendę: brak autoryzacji głosowej.";
+                    micStatus.textContent = msg;
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), msg);
+                    }
+                    showToast(msg, "error");
+                } else if (data.type === "no_speech") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    micStatus.textContent = "Nie usłyszano komendy — czekam na „Hey Jarvis”…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Nie usłyszano decyzji — powiedz „Hey Jarvis” i swoją decyzję, albo kliknij przycisk powyżej.");
+                    }
+                } else if (data.type === "error") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: wakeWordRunning, state: wakeWordRunning ? "listening" : "idle" });
+                    if (data.message) {
+                        micStatus.textContent = data.message;
+                        showToast(data.message, "error");
+                    }
+                }
+            };
+        }
 
         $("stop-voice").addEventListener("click", stopVoice);
 
@@ -3851,9 +4254,22 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             renderAllowedDirectories();
             $("tts-enabled").checked = !audioOff && Boolean(settings.tts_enabled);
             $("stt-auto-send").checked = !audioOff && Boolean(settings.stt_auto_send);
+            $("voice-control-enabled").checked = !audioOff && settings.voice_control_enabled !== false;
+            $("wake-word-enabled").checked = !audioOff && Boolean(settings.wake_word_enabled);
+            $("wake-word-model").value = settings.wake_word_model || "hey_jarvis";
+            $("wake-word-threshold").value = settings.wake_word_threshold ?? 0.25;
+            $("stt-silence-timeout").value = settings.stt_silence_timeout ?? 1.5;
+            $("stt-max-seconds").value = settings.stt_max_seconds ?? 60;
             $("tts-enabled").disabled = audioOff;
             $("stt-auto-send").disabled = audioOff;
+            $("voice-control-enabled").disabled = audioOff;
+            $("wake-word-enabled").disabled = audioOff;
+            $("wake-word-model").disabled = audioOff;
+            $("wake-word-threshold").disabled = audioOff;
+            $("stt-silence-timeout").disabled = audioOff;
+            $("stt-max-seconds").disabled = audioOff;
             $("stop-voice").style.display = audioOff ? "none" : "inline-flex";
+            updateWakeWordUI({ running: Boolean(settings.wake_word_enabled) && !audioOff });
             resetMic();
             showHistory.checked = settings.show_history !== false;
             historySection.hidden = !showHistory.checked;
@@ -4274,6 +4690,12 @@ const changes = {
 
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
+                voice_control_enabled: $("voice-control-enabled").checked,
+                wake_word_enabled: $("wake-word-enabled").checked,
+                wake_word_model: ($("wake-word-model").value || "hey_jarvis").trim(),
+                wake_word_threshold: Math.min(0.99, Math.max(0.05, parseFloat($("wake-word-threshold").value) || 0.25)),
+                stt_silence_timeout: Math.min(10, Math.max(0.3, parseFloat($("stt-silence-timeout").value) || 1.5)),
+                stt_max_seconds: Math.min(300, Math.max(5, parseInt($("stt-max-seconds").value, 10) || 60)),
                 theme: themeSelect.value,
                 show_history: showHistory.checked,
             };
@@ -4656,6 +5078,10 @@ body: JSON.stringify(changes),
             await refreshChats();
             await loadModels();
             await loadSetupStatus({ initial: true });
+            if (settings.audio_enabled !== false) {
+                api("/api/voice/wakeword/status").then((st) => updateWakeWordUI(st)).catch(() => {});
+                connectVoiceEvents();
+            }
             setInterval(() => checkConnectionHealth(), 5000);
             window.addEventListener("focus", () => checkConnectionHealth());
             document.addEventListener("visibilitychange", () => {

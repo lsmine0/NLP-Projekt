@@ -72,9 +72,12 @@ def test_main_build_tools_registers_all_tools() -> None:
     tools = app_main.build_tools()
     assert isinstance(tools, ToolHandle)
     # 18 tools bazowych + 2 obrazowe (#51) + ask_user + list_tools (#introspekcja) +
-    # search_files_by_concept (#97) + find_files
-    assert len(tools.get_tools_list()) == 25
-    assert "list_tools" in {t["function"]["name"] for t in tools.get_tools_list()}
+    # find_files + 10 peryferyjnych
+    registered = {t["function"]["name"] for t in tools.get_tools_list()}
+    assert len(registered) == 34
+    assert "list_tools" in registered
+    assert "search_in_files" in registered
+    assert "search_files_by_concept" not in registered
 
 
 def test_build_provider_startup_errors(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -189,6 +189,14 @@ def test_approval_endpoint_status_codes(tmp_path):
             )
             assert client.post(f"/api/approvals/{invalid.id}", json={"decision": "maybe"}).status_code == 400
 
+            once_only = broker.register_approval(
+                tool="search_in_files", risk=("read",), arguments={},
+                chat_id="chat", run_id="outside", allow_session=False,
+            )
+            assert client.post(f"/api/approvals/{once_only.id}", json={"decision": "allow_session"}).status_code == 400
+            assert client.post(f"/api/approvals/{once_only.id}", json={"decision": "allow_once"}).status_code == 200
+            assert not broker.session_allowed("chat", "search_in_files")
+
             expired = broker.register_approval(
                 tool="x", risk=("write",), arguments={}, chat_id="chat", run_id="r3",
                 expires_in=0.01,

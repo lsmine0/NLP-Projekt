@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import os
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp import StdioServerParameters
 
@@ -17,6 +20,7 @@ from core import Logger
 from core.ToolPolicy import normalize_risk
 from handlers.MCPSchema import exposed_tool_name, sanitize_tool_input_schema
 from handlers.MCPRuntime import (
+    HTTPServerParameters,
     MCPConfigError,
     MCPConnectionError,
     MCPRuntime,
@@ -45,6 +49,9 @@ class MCPServerConfig:
     deny_tools: frozenset[str]
     ask_tools: frozenset[str]
     risk: frozenset[str]
+    transport: str = "stdio"
+    url: str | None = None
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 def _expand(value: str) -> str:
@@ -130,20 +137,47 @@ def load_servers_config(path: str | Path | None) -> dict[str, MCPServerConfig]:
             raise MCPConfigError(f"MCP '{name}': konfiguracja musi być obiektem.")
 
         transport = str(server_raw.get("transport", "stdio")).strip().lower()
-        if transport != "stdio":
-            Logger.printWarning(
-                f"MCP '{name}': transport '{transport}' nie jest obsługiwany "
-                "(na razie tylko stdio); pomijam serwer."
-            )
-            continue
-
-        command_raw = server_raw.get("command")
-        if not isinstance(command_raw, str) or not command_raw.strip():
-            raise MCPConfigError(f"MCP '{name}': pole 'command' jest wymagane.")
-
-        args = _as_string_list(server_raw.get("args", []), "args", name)
-        args = [_expand(arg) for arg in args]
-        command = _expand(command_raw.strip())
+        if transport not in ("stdio", "http", "streamable-http"):
+            raise MCPConfigError(f"MCP '{name}': obsługiwane transporty to stdio i http (Streamable HTTP).")
+        transport = "http" if transport == "streamable-http" else transport
+        url = None
+        headers = {}
+        if transport == "http":
+            url = server_raw.get("url")
+            if not isinstance(url, str):
+                raise MCPConfigError(f"MCP '{name}': pole 'url' jest wymagane dla HTTP.")
+            try:
+                parsed = urlsplit(url)
+                port = parsed.port
+                valid = (parsed.scheme in ("http", "https") and parsed.hostname
+                         and not parsed.username and not parsed.password
+                         and not parsed.query and not parsed.fragment
+                         and not any(c.isspace() for c in url))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise MCPConfigError(f"MCP '{name}': nieprawidłowy URL HTTP(S); dane logowania przekaż przez headers_env.")
+            if "headers" in server_raw:
+                raise MCPConfigError(f"MCP '{name}': użyj headers_env zamiast jawnych nagłówków.")
+            mapping = server_raw.get("headers_env", {})
+            if not isinstance(mapping, dict):
+                raise MCPConfigError(f"MCP '{name}': headers_env musi być obiektem.")
+            for header, variable in mapping.items():
+                if (not isinstance(header, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", header)
+                        or header.lower() in {"host", "content-length", "connection", "accept", "content-type", "mcp-session-id", "mcp-protocol-version"}
+                        or not isinstance(variable, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable)):
+                    raise MCPConfigError(f"MCP '{name}': nieprawidłowa para w headers_env.")
+                value = os.environ.get(variable, "")
+                if not value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+                    raise MCPConfigError(f"MCP '{name}': brak lub nieprawidłowa zmienna nagłówka {variable}.")
+                headers[header] = value
+            command, args = "", []
+        else:
+            command_raw = server_raw.get("command")
+            if not isinstance(command_raw, str) or not command_raw.strip():
+                raise MCPConfigError(f"MCP '{name}': pole 'command' jest wymagane.")
+            args = [_expand(arg) for arg in _as_string_list(server_raw.get("args", []), "args", name)]
+            command = _expand(command_raw.strip())
 
         env_raw = server_raw.get("env", {})
         if env_raw is None:
@@ -172,7 +206,7 @@ def load_servers_config(path: str | Path | None) -> dict[str, MCPServerConfig]:
                 f"MCP '{name}': pole 'timeout_s' musi być liczbą."
             )
         timeout_s = float(timeout_raw)
-        if timeout_s <= 0:
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise MCPConfigError(
                 f"MCP '{name}': pole 'timeout_s' musi być większe od zera."
             )
@@ -187,7 +221,7 @@ def load_servers_config(path: str | Path | None) -> dict[str, MCPServerConfig]:
                 f"MCP '{name}': pole 'startup_timeout_s' musi być liczbą."
             )
         startup_timeout_s = float(startup_timeout_raw)
-        if startup_timeout_s <= 0:
+        if not math.isfinite(startup_timeout_s) or startup_timeout_s <= 0:
             raise MCPConfigError(
                 f"MCP '{name}': pole 'startup_timeout_s' musi być większe od zera."
             )
@@ -218,6 +252,7 @@ def load_servers_config(path: str | Path | None) -> dict[str, MCPServerConfig]:
             deny_tools=deny_tools,
             ask_tools=ask_tools,
             risk=risk,
+            transport=transport, url=url, headers=headers,
         )
 
     return servers
@@ -235,11 +270,12 @@ class MCPHandle:
         self.tool_handle = tool_handle
         self._runtime = MCPRuntime()
         self._servers: dict[str, MCPServerConfig] = {}
-        self._params: dict[str, StdioServerParameters] = {}
+        self._params: dict[str, StdioServerParameters | HTTPServerParameters] = {}
         self._tools_by_server: dict[str, list[str]] = {}
         self._exposed: dict[str, tuple[str, str]] = {}
         self._lock = threading.RLock()
         self._started = False
+        self._needs_reconnect: set[str] = set()
 
     # ------------------------------------------------------------------
     # Start / close
@@ -298,12 +334,16 @@ class MCPHandle:
         name: str,
         config: MCPServerConfig,
     ) -> list[Any]:
-        params = StdioServerParameters(
-            command=config.command,
-            args=list(config.args),
-            env=config.env,
-            cwd=config.cwd,
-        )
+        if config.transport == "http":
+            params = HTTPServerParameters(
+                url=config.url, headers=config.headers,
+                timeout_s=max(config.timeout_s, config.startup_timeout_s),
+            )
+        else:
+            params = StdioServerParameters(
+                command=config.command, args=list(config.args),
+                env=config.env, cwd=config.cwd,
+            )
         with self._lock:
             self._params[name] = params
 
@@ -451,27 +491,21 @@ class MCPHandle:
                 "przez politykę."
             )
 
-        for attempt in range(2):
-            try:
-                result = self._runtime.call_tool(
-                    server_name,
-                    remote_name,
-                    arguments,
-                    config.timeout_s,
-                )
-                return self._normalize_result(server_name, remote_name, result)
-            except MCPConnectionError as exc:
-                if attempt == 1:
-                    raise
-                Logger.printWarning(
-                    f"MCP '{server_name}' zerwał połączenie ({exc}); "
-                    "próbuję połączyć ponownie."
-                )
-                self._reconnect(server_name, config)
-
-        raise MCPConnectionError(
-            f"Nie udało się wywołać narzędzia MCP '{server_name}/{remote_name}'."
-        )
+        # Reconnect only before a NEW call. A lost response does not imply
+        # that the remote action did not run; replaying it could duplicate writes.
+        with self._lock:
+            needs_reconnect = server_name in self._needs_reconnect
+        if needs_reconnect or not self._runtime.is_alive(server_name):
+            self._reconnect(server_name, config)
+        try:
+            result = self._runtime.call_tool(
+                server_name, remote_name, arguments, config.timeout_s,
+            )
+        except MCPConnectionError:
+            with self._lock:
+                self._needs_reconnect.add(server_name)
+            raise
+        return self._normalize_result(server_name, remote_name, result)
 
     def _reconnect(self, name: str, config: MCPServerConfig) -> None:
         with self._lock:
@@ -485,6 +519,7 @@ class MCPHandle:
             )
             self._remove_server_tools(name)
             self._register_server(name, config, tools)
+            self._needs_reconnect.discard(name)
 
     @staticmethod
     def _normalize_result(
@@ -571,6 +606,7 @@ class MCPHandle:
                 {
                     "name": name,
                     "enabled": config.enabled,
+                    "transport": config.transport,
                     "connected": self._runtime.is_alive(name),
                     "tools": list(self._tools_by_server.get(name, [])),
                     "risk": list(config.risk),

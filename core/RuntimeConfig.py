@@ -22,6 +22,7 @@ class RuntimeConfig:
     stream_idle_timeout: float = 30.0
     tool_timeout: float = 10.0
     outside_read_policy: str = 'ask'
+    mcp_config: Path | None = None
 
     def __post_init__(self):
         parsed = urlsplit(self.endpoint)
@@ -115,6 +116,7 @@ class RuntimeConfig:
             tool_timeout=float(cls._setting(
                 env, cfg, 'NLP_TOOL_TIMEOUT', 'tool_timeout', 10
             )),
+            mcp_config=Path(env['NLP_MCP_CONFIG']).expanduser() if env.get('NLP_MCP_CONFIG') else None,
             outside_read_policy=str(cls._setting(
                 env, cfg, 'NLP_OUTSIDE_READ_POLICY', 'outside_read_policy', 'ask'
             )),

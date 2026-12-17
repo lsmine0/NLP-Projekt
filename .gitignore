@@ -236,5 +236,8 @@ __marimo__/
 # Local data files for chat history
 data/
 
+# Screenshots created by the peripheral tools
+screenshots/
+
 # Bundled frontend vendor libraries
 frontend/vendor/

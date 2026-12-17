@@ -722,15 +722,18 @@ class OllamaHandler:
 
         extra_body = dict(kwargs.pop("extra_body", {}) or {})
 
-        if self.thinking is not None:
-            extra_body["think"] = self.thinking
+        thinking = kwargs.pop("thinking", self.thinking)
+        if thinking is not None:
+            extra_body["think"] = thinking
             # Endpoint /v1 Ollamy ignoruje "think" - steruje się nim przez reasoning_effort.
-            if self.thinking is False:
+            if thinking is False:
                 extra_body["reasoning_effort"] = "none"
-            elif isinstance(self.thinking, str):
-                extra_body["reasoning_effort"] = self.thinking
+            elif isinstance(thinking, str):
+                extra_body["reasoning_effort"] = thinking
 
-        tools = self.ToolsHandle.get_tools_list() if self.ToolsHandle is not None else []
+        tools = kwargs.get("tools")
+        if tools is None:
+            tools = self.ToolsHandle.get_tools_list() if self.ToolsHandle is not None else []
         if tools:
             # Full schemas with long parameter descriptions do not fit a 4096-token
             # model together with the system prompt. Types/structure are enough.

@@ -50,6 +50,90 @@ def test_file_tools(tmp_path):
     assert failure["result"] is None
 
 
+def test_search_in_files_defaults_to_workspace_and_respects_protected_paths(tmp_path):
+    workspace = tmp_path / "NLP-Projekt"
+    tests_dir = workspace / "tests"
+    tests_dir.mkdir(parents=True)
+    match_file = tests_dir / "test_search.py"
+    match_file.write_text("needle in the project\n", encoding="utf-8")
+    chat_history = workspace / "data" / "chats" / "session.json"
+    chat_history.parent.mkdir(parents=True)
+    chat_history.write_text("needle in an old conversation\n", encoding="utf-8")
+    protected_file = workspace / "private.json"
+    protected_file.write_text("needle in protected data\n", encoding="utf-8")
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    (outside_dir / "outside.txt").write_text(
+        "needle outside the project\n",
+        encoding="utf-8",
+    )
+
+    tools = build_tools(
+        math=False,
+        web=False,
+        code=False,
+        images=False,
+        interactions=False,
+        peripherals=False,
+        workspace_dir=workspace,
+        protected_paths=[protected_file],
+        risk_policies=ALLOW_RISK,
+        outside_read_policy="allow",
+    )
+
+    result = execute(tools, "search_in_files", text="needle")
+    assert [match["path"] for match in result["matches"]] == [
+        str(match_file.resolve())
+    ]
+
+    scoped_result = execute(
+        tools,
+        "search_in_files",
+        path="tests",
+        text="needle",
+    )
+    assert [match["path"] for match in scoped_result["matches"]] == [
+        str(match_file.resolve())
+    ]
+
+    failure = json.loads(tools.execute_tool(
+        "search_in_files",
+        {"path": str(outside_dir), "text": "needle"},
+    ))
+    assert failure["success"] is False
+    assert "zgody" in failure["error"]
+
+
+def test_outside_search_respects_deny_and_protected_subdirectories(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    visible = outside / "visible.txt"
+    visible.write_text("needle visible", encoding="utf-8")
+    protected = outside / "private"
+    protected.mkdir()
+    (protected / "secret.txt").write_text("needle secret", encoding="utf-8")
+    options = dict(
+        workspace_dir=workspace, protected_paths=[protected],
+        math=False, web=False, code=False, images=False,
+        interactions=False, peripherals=False,
+    )
+    args = {"path": str(outside), "text": "needle"}
+    denied = build_tools(outside_read_policy="deny", **options)
+    assert denied.prepare_tool_call("search_in_files", args).denial["code"] == "outside_read_denied"
+    tool_denied = build_tools(
+        outside_read_policy="allow", policy_overrides={"search_in_files": "deny"}, **options
+    )
+    assert tool_denied.prepare_tool_call("search_in_files", args).denial["code"] == "policy_denied"
+    tools = build_tools(outside_read_policy="allow", **options)
+    prepared = tools.prepare_tool_call("search_in_files", args)
+    assert prepared.requires_approval and prepared.approval_once_only
+    result = json.loads(tools.execute_prepared(prepared))
+    assert [match["path"] for match in result["result"]["matches"]] == [str(visible.resolve())]
+    assert result["result"]["skipped_files_count"] >= 1
+
+
 @pytest.mark.parametrize(("name", "arguments", "field", "expected"), [
     ("calculate_expression", {"expression": "2 + 3"}, "result", "5"),
     ("solve_equation", {"equation": "x = 2"}, "solutions", ["2"]),
@@ -87,17 +171,17 @@ def test_builder_and_shared_registry():
     # Rejestr bez grup narzędzi: zostaje tylko meta-narzędzie list_tools.
     introspection_only = build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False,
+        images=False, interactions=False, peripherals=False,
     )
     assert [t["function"]["name"] for t in introspection_only.get_tools_list()] == [
         "list_tools"
     ]
     assert build_tools(
         files=False, math=False, web=False, code=False,
-        images=False, interactions=False, meta=False,
+        images=False, interactions=False, meta=False, peripherals=False,
     ).get_tools_list() == []
     # 19 bazowych + 2 obrazowe (#51) + ask_user + list_tools (introspekcja).
-    assert len(build_tools().get_tools_list()) == 25
+    assert len(build_tools().get_tools_list()) == 34
     tools = build_tools(files=False, web=False)
     flow = AgentFlow(tool_handle=tools)
     assert flow.ollama.ToolsHandle is flow.tools is tools
