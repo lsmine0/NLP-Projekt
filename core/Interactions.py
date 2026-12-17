@@ -77,6 +77,7 @@ class InteractionBroker:
         server: str | None = None,
         expires_in: float | None = None,
         allow_session: bool = True,
+        description: str = "",
     ) -> PendingInteraction:
         now = time.monotonic()
         pending = PendingInteraction(
@@ -86,6 +87,8 @@ class InteractionBroker:
             run_id=run_id,
             payload={
                 "tool": tool,
+                "allow_session": allow_session,
+                "description": description,
                 "source": source,
                 "server": server,
                 "risk": list(risk),
@@ -181,6 +184,8 @@ class InteractionBroker:
             if decision == "allow_session" and not pending.payload.get("allow_session", True):
                 return ResolveResult(False, "invalid_decision", pending)
 
+            if decision == "allow_session" and not pending.payload.get("allow_session", True):
+                return ResolveResult(False, "invalid_decision", pending)
             pending.decision = decision
             pending.resolved = True
             if decision == "allow_session" and pending.tool:
@@ -305,9 +310,61 @@ class InteractionBroker:
         with self._lock:
             return self._pending.get(interaction_id)
 
+    def pending_overview(self) -> dict[str, dict[str, Any]]:
+        """Zwraca żywe (nierozstrzygnięte) interakcje indeksowane po chat_id.
+
+        GUI używa tego do kropki „oczekuje zgody / pytania” na liście czatów,
+        które nie są aktualnie otwarte.
+        """
+
+        now = time.monotonic()
+        with self._lock:
+            overview: dict[str, dict[str, Any]] = {}
+            for pending in self._pending.values():
+                if pending.resolved or pending.cancelled or now >= pending.expires_at:
+                    continue
+                if not pending.chat_id:
+                    continue
+                entry = {
+                    "kind": pending.kind,
+                    "id": pending.id,
+                    "tool": pending.tool,
+                }
+                existing = overview.get(pending.chat_id)
+                if existing is None or pending.created_at < existing["created_at"]:
+                    overview[pending.chat_id] = dict(entry, created_at=pending.created_at)
+            for chat_id, item in overview.items():
+                item.pop("created_at", None)
+            return overview
+
     def pending_count(self) -> int:
         with self._lock:
             return len(self._pending)
+
+    def pending_events_for_chat(self, chat_id: str) -> list[dict[str, Any]]:
+        """Pełne payload interakcji, które wciąż czekają na decyzję w czacie.
+
+        GUI potrzebuje tego, gdy użytkownik wraca do czatu generującego w tle
+        i modal zgody/pytania został zamknięty przy przełączaniu widoku.
+        """
+
+        now = time.monotonic()
+        with self._lock:
+            waiting = [
+                pending
+                for pending in self._pending.values()
+                if pending.chat_id == chat_id
+                and not pending.resolved
+                and not pending.cancelled
+                and now < pending.expires_at
+            ]
+        events = []
+        for pending in waiting:
+            if pending.kind == "approval":
+                events.append(public_approval_event(pending))
+            elif pending.kind == "question":
+                events.append(public_question_event(pending))
+        return events
 
     def close(self) -> None:
         with self._lock:
@@ -334,6 +391,8 @@ def public_approval_event(pending: PendingInteraction) -> dict[str, Any]:
         "arguments": dict(payload.get("arguments") or {}),
         "allow_session": payload.get("allow_session", True),
         "expires_in": pending.expires_in,
+        "allow_session": payload.get("allow_session", True),
+        "description": payload.get("description", ""),
     }
 
 

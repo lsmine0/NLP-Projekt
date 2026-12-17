@@ -48,6 +48,7 @@ from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
 from core.VoiceControl import VoiceControl
 from handlers.WakeWord import WakeWordConfig, WakeWordListener
+from integrations.registry import build_applications
 
 
 class StartupError(RuntimeError):
@@ -94,6 +95,7 @@ class AppRuntime:
     config_locked: bool = False
     _closed: bool = False
     mcp_clients: list[Any] = field(default_factory=list)
+    mcp_handle: Any = None
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
@@ -101,6 +103,7 @@ class AppRuntime:
     voice_control: VoiceControl | None = None
     wake_word: Any = None
     auto_start_wake_word: bool = False
+    application_registry: Any = None
     _api_key_state: dict[str, str | None] = field(
         default_factory=lambda: {"value": None}, repr=False
     )
@@ -144,6 +147,8 @@ class AppRuntime:
                         break
                     except Exception:
                         pass
+        if self.application_registry is not None:
+            self.application_registry.close()
         for audio_component in (self.tts, self.stt):
             for method_name in ("close", "stop"):
                 method = getattr(audio_component, method_name, None)
@@ -226,6 +231,8 @@ def _protected_tool_paths(
     return [
         settings_store.path,
         mcp_path,
+        *([config.applications_config] if config.applications_config else []),
+        *([config.mcp_config] if config.mcp_config else []),
         config.data_dir / "audit",
         config.data_dir / "logs",
         config.data_dir / "chats",
@@ -462,9 +469,11 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         return provider
 
     provider = provider_factory(settings)
+    application_registry = None
     mcp_handle = None
     provider_warning: str | None = None
     try:
+        application_registry = build_applications(tool_handle, config.applications_config)
         mcp_handle = build_mcp(tool_handle, settings_store,
                                config_path=args.mcp_config or config.mcp_config, enabled=not args.no_mcp)
         if args.cli or args.benchmark:
@@ -505,7 +514,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
                             Logger.printWarning(msg)
         stt, tts = build_audio(no_audio=args.no_audio, settings=settings)
     except Exception:
-        for component in [provider, mcp_handle, setup_service]:
+        for component in [provider, mcp_handle, setup_service, application_registry]:
             close = getattr(component, 'close', None)
             if callable(close):
                 close()
@@ -560,18 +569,20 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         provider=provider, stt=stt, tts=tts, agent_factory=agent_factory,
         audio_enabled=not args.no_audio, config=config, provider_factory=provider_factory,
         providers=providers, mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+        mcp_handle=mcp_handle,
         attachment_store=attachment_store,
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
         setup_service=setup_service,
         voice_control=voice_control,
         wake_word=wake_word,
+        application_registry=application_registry,
         _api_key_state=api_key_state,
     )
 
 
 def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
-    """Headless defaults: no audio, no MCP, no model/network calls on construction."""
+    """Headless: no audio/network by default; integrations/MCP require explicit config."""
     if config is None:
         initial = RuntimeConfig.from_env()
         config = RuntimeConfig.from_env(SettingsStore(initial.data_dir / "settings.json").get())
@@ -620,11 +631,20 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
         return p
 
     primary = factory(settings_store.get())
+    application_registry = None
     mcp_handle = None
     try:
-        # Headless API opts in explicitly; ordinary API tests/startup stay offline.
-        if config.mcp_config is not None:
-            mcp_handle = build_mcp(tools, settings_store, config_path=str(config.mcp_config))
+        application_registry = build_applications(tools, config.applications_config)
+        # Runtime API: uchwyt MCP powstaje zawsze (chyba że NLP_NO_MCP=1), żeby
+        # GUI mógł zarządzać listą serwerów przez /api/mcp, nawet gdy pliku
+        # jeszcze nie ma. Start jest offline: brak pliku = brak procesów i
+        # połączeń, więc testy i zwykły API nie wymagają networku ani MCP.
+        if not os.environ.get("NLP_NO_MCP"):
+            mcp_handle = build_mcp(
+                tools,
+                settings_store,
+                config_path=str(config.mcp_config) if config.mcp_config is not None else None,
+            )
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
             endpoint, model = resolve_runtime_settings(settings)
@@ -650,11 +670,15 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           attachment_store=attachment_store,
                           config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
+                          application_registry=application_registry,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
                           voice_control=VoiceControl(),
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+                          mcp_handle=mcp_handle,
                           _api_key_state=api_key_state)
     except Exception:
+        if application_registry is not None:
+            application_registry.close()
         if mcp_handle is not None:
             mcp_handle.close()
         primary.close()

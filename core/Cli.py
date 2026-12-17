@@ -391,6 +391,8 @@ def _cli_approval(
 ) -> str:
     print("\n\033[33m╭─ Zgoda na narzędzie ─────────────────────────╮\033[0m")
     print(f"\033[33m│\033[0m {_cli_tool_summary(event)}")
+    if event.get("description"):
+        print(event["description"])
     args = event.get("arguments") or {}
     if args:
         import json

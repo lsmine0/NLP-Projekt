@@ -186,8 +186,8 @@ def test_webgui_serves_locally_bundled_markdown_libraries() -> None:
     assert page.headers.get("cache-control") == "no-store"
     assert '/vendor/marked.min.js' in page.text
     assert '/vendor/purify.min.js' in page.text
-    assert '/vendor/mermaid.min.js' in page.text
-    for library in ("marked.min.js", "purify.min.js", "mermaid.min.js"):
+    assert '/vendor/pele.min.js' in page.text
+    for library in ("marked.min.js", "purify.min.js", "pele.min.js"):
         assert client.get(f"/vendor/{library}").status_code == 200
 
 
