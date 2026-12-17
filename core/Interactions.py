@@ -77,6 +77,7 @@ class InteractionBroker:
         server: str | None = None,
         expires_in: float | None = None,
         allow_session: bool = True,
+        description: str = "",
     ) -> PendingInteraction:
         now = time.monotonic()
         pending = PendingInteraction(
@@ -86,6 +87,8 @@ class InteractionBroker:
             run_id=run_id,
             payload={
                 "tool": tool,
+                "allow_session": allow_session,
+                "description": description,
                 "source": source,
                 "server": server,
                 "risk": list(risk),
@@ -181,6 +184,8 @@ class InteractionBroker:
             if decision == "allow_session" and not pending.payload.get("allow_session", True):
                 return ResolveResult(False, "invalid_decision", pending)
 
+            if decision == "allow_session" and not pending.payload.get("allow_session", True):
+                return ResolveResult(False, "invalid_decision", pending)
             pending.decision = decision
             pending.resolved = True
             if decision == "allow_session" and pending.tool:
@@ -386,6 +391,8 @@ def public_approval_event(pending: PendingInteraction) -> dict[str, Any]:
         "arguments": dict(payload.get("arguments") or {}),
         "allow_session": payload.get("allow_session", True),
         "expires_in": pending.expires_in,
+        "allow_session": payload.get("allow_session", True),
+        "description": payload.get("description", ""),
     }
 
 

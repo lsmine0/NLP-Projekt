@@ -108,7 +108,9 @@ def test_tool_prompt_is_bounded_regardless_of_registry_size() -> None:
     assert build_tool_prompt(minimal, {}) == build_tool_prompt(full, {})
     assert "Finds files in a directory" not in prompt
     assert "Case-insensitive filename pattern" not in prompt
-    assert len(prompt) < 1200
+    # Limit poglądowy (prompt nie rośnie z wielkością rejestru narzędzi);
+    # 1300 po dodaniu bloków search_in_files + app_/mcp_ (integracje #71).
+    assert len(prompt) < 1300
 
 
 def test_tool_prompt_announces_list_tools_only_when_it_is_registered() -> None:

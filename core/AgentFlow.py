@@ -1329,6 +1329,7 @@ class AgentFlow:
 
                 chat_id = self._ChatId()
                 if (not prepared.approval_once_only
+                        and prepared.spec.kind != "application_action"
                         and self.interaction_broker.session_allowed(chat_id, prepared.name)):
                     decision = "allow_session"
                     decision_reason = "session"
@@ -1341,7 +1342,13 @@ class AgentFlow:
                         run_id=self.run_id,
                         source=prepared.spec.source,
                         server=prepared.spec.server,
-                        allow_session=not prepared.approval_once_only,
+                        allow_session=(
+                            not prepared.approval_once_only
+                            and prepared.spec.kind != "application_action"
+                        ),
+                        description=prepared.spec.description
+                        if prepared.spec.source == "application"
+                        else "",
                     )
                     approval_id = pending.id
                     Logger.printInfo(

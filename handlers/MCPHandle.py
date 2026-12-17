@@ -23,6 +23,7 @@ from handlers.MCPRuntime import (
     HTTPServerParameters,
     MCPConfigError,
     MCPConnectionError,
+    MCPTimeout,
     MCPRuntime,
     MCPToolError,
 )
@@ -595,19 +596,28 @@ class MCPHandle:
 
         # Reconnect only before a NEW call. A lost response does not imply
         # that the remote action did not run; replaying it could duplicate writes.
+        # (Flaga jest czyszczona w _reconnect(); ponawiamy też, gdy runtime
+        # padł bez flagi - np. po crashu procesów serwera.)
         with self._lock:
             needs_reconnect = server_name in self._needs_reconnect
-        if needs_reconnect or not self._runtime.is_alive(server_name):
+        # is_alive istnieje w prawdziwym MCPRuntime; atrapy w testach mogą go
+        # nie mieć, więc sprawdzanie jest obronne (getattr + callable).
+        is_alive = getattr(self._runtime, "is_alive", None)
+        if needs_reconnect or (callable(is_alive) and not is_alive(server_name)):
             self._reconnect(server_name, config)
         try:
             result = self._runtime.call_tool(
                 server_name, remote_name, arguments, config.timeout_s,
             )
-        except MCPConnectionError:
+            return self._normalize_result(server_name, remote_name, result)
+        except (MCPConnectionError, MCPTimeout) as exc:
             with self._lock:
                 self._needs_reconnect.add(server_name)
-            raise
-        return self._normalize_result(server_name, remote_name, result)
+            raise MCPConnectionError(
+                f"Połączenie MCP przerwane lub przekroczono limit czasu ({exc}). "
+                "Wynik operacji jest nieznany; nie ponawiaj automatycznie "
+                "działań zmieniających dane."
+            ) from None
 
     def _reconnect(self, name: str, config: MCPServerConfig) -> None:
         with self._lock:
