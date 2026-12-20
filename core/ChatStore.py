@@ -465,6 +465,7 @@ class SettingsStore:
             "tool_char_limit": 2000,
             "crop_locator": "auto",  # #108: kto szuka ramki przy wycinaniu: auto / model / detector
             "allowed_directories": [],
+            "text_index_roots": None,
             "outside_read_policy": "ask",
             "model_backend": "auto",
             "local_model_id": "",

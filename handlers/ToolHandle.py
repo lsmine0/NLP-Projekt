@@ -826,24 +826,27 @@ class ToolHandle:
                 normalized[key] = str(resolved)
 
         policy = self.get_policy(name, spec)
-        if outside_read and self._outside_read_policy != "allow":
-            policy = most_restrictive_policy(
-                (policy, self._outside_read_policy)
-            ) or policy
-            if policy == "deny":
-                return PreparedToolCall(
-                    name=name,
-                    arguments=normalized,
-                    spec=spec,
-                    policy="deny",
-                    denial={
-                        "code": "outside_read_denied",
-                        "message": (
-                            "Odczyt poza workspace jest zablokowany przez "
-                            "konfigurację (outside_read_policy=deny)."
-                        ),
-                    },
-                )
+        index = getattr(self, "text_search_index", None)
+        indexed_search = bool(
+            name == "search_in_files" and outside_read and index is not None
+            and index.covers(Path(normalized["path"]))
+        )
+        if outside_read and self._outside_read_policy == "deny":
+            return PreparedToolCall(
+                name=name,
+                arguments=normalized,
+                spec=spec,
+                policy="deny",
+                denial={
+                    "code": "outside_read_denied",
+                    "message": (
+                        "Odczyt poza workspace jest zablokowany przez "
+                        "konfigurację (outside_read_policy=deny)."
+                    ),
+                },
+            )
+        if outside_read and self._outside_read_policy == "ask" and not indexed_search:
+            policy = most_restrictive_policy((policy, "ask")) or policy
         if policy == "deny":
             return PreparedToolCall(
                 name=name,
@@ -862,9 +865,10 @@ class ToolHandle:
             spec=spec,
             policy=policy,
             requires_approval=policy == "ask" or (
-                name == "search_in_files" and outside_read
+                name == "search_in_files" and outside_read and not indexed_search
             ),
-            approval_once_only=name == "search_in_files" and outside_read,
+            approval_once_only=name == "search_in_files" and outside_read and not indexed_search,
+            indexed_search=indexed_search,
         )
 
     @staticmethod
@@ -917,6 +921,15 @@ class ToolHandle:
                 str(prepared.denial.get("message", "Narzędzie nie zostało wykonane.")),
             )
 
+        if prepared.indexed_search:
+            index = getattr(self, "text_search_index", None)
+            if (index is None or self.outside_read_policy == "deny"
+                    or not index.covers(Path(prepared.arguments["path"]))):
+                return self.denial_json(
+                    prepared, "indexed_scope_changed",
+                    "Indeks lub polityka odczytu zmieniły się; ponów wyszukiwanie.",
+                )
+
         try:
             with self._lock:
                 function = self._functions.get(prepared.name)
@@ -930,6 +943,22 @@ class ToolHandle:
                 "policy": prepared.policy,
             }):
                 result = function(**prepared.arguments)
+            if (isinstance(result, dict) and result.get("success") is True
+                    and prepared.spec.source == "builtin"):
+                index = getattr(self, "text_search_index", None)
+                if index is not None:
+                    keys = list(prepared.spec.write_path_args)
+                    if prepared.name == "move_file":
+                        keys.append("source")
+                    paths = [Path(prepared.arguments[key]) for key in keys
+                             if isinstance(prepared.arguments.get(key), str)]
+                    if paths:
+                        try:
+                            index.queue_changes(paths)
+                        except RuntimeError as error:
+                            warning = f"Operacja na pliku powiodła się, ale indeks nie został zaktualizowany: {error}"
+                            Logger.printWarning(warning)
+                            result["index_warning"] = warning
             return self._format_result(result)
         except Exception as error:
             return json.dumps(

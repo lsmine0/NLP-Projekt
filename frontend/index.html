@@ -970,6 +970,8 @@
             white-space: nowrap;
         }
         #mic-status:empty { display: none; }
+        #text-index-status { color: var(--text-muted); font-size: 12px; margin: 4px 0; }
+        #text-index-progress { width: 140px; vertical-align: middle; }
         #stop-voice, #wake-word-toggle {
             display: inline-flex;
             align-items: center;
@@ -1858,10 +1860,30 @@
             <h2>Narzędzia</h2>
             <p>Polityki narzędzi, poziom ryzyka i katalogi robocze agenta.</p>
 
+            <h3>Indeksowanie plików</h3>
+            <p class="settings-hint">Wybierz dyski przed indeksowaniem. Indeks zawiera
+                lokalną kopię tekstu; ograniczenia plików i polityki narzędzi nadal obowiązują.
+                Brak zaznaczonych dysków wyłącza indeksowanie.</p>
+            <div id="text-index-drives"></div>
+            <button class="secondary" id="save-text-index-drives" type="button" disabled>Indeksuj</button>
+            <button class="secondary" id="stop-text-index" type="button" hidden>Przerwij indeksowanie</button>
+            <p id="text-index-drives-status" role="status"></p>
+            <p id="text-index-tools-message" role="status" aria-live="polite"></p>
+            <p id="text-index-size" class="settings-hint"></p>
+            <p id="text-index-last-indexed" class="settings-hint"></p>
+            <div id="text-index-legacy" hidden>
+                <p>Starszy indeks nie zawiera potwierdzenia ukończenia. Potwierdź go tylko
+                    wtedy, gdy indeksowanie wszystkich wybranych dysków zakończyło się wcześniej.</p>
+                <button class="secondary" id="trust-text-index" type="button">Potwierdź gotowy indeks</button>
+                <button class="secondary" id="rebuild-text-index" type="button">Indeksuj wybrane dyski ponownie</button>
+            </div>
+            <progress id="text-index-tools-progress" hidden aria-label="Postęp indeksowania plików"></progress>
+
             <h3>Katalogi robocze</h3>
             <p class="settings-hint" id="workspace-path"></p>
             <p class="settings-hint">Odczyt poza workspace wymaga zgody, chyba że
-                wybrano „pozwalaj”. Zapis i edycja plików działają tylko w
+                wybrano „pozwalaj”; gotowy indeks umożliwia wyszukiwanie na jego dyskach,
+                o ile odczyt poza workspace nie jest zabroniony. Zapis i edycja plików działają tylko w
                 workspace oraz na liście poniżej; `run_python` startuje w
                 workspace.</p>
             <div class="tool-policy-list" id="allowed-directory-list"></div>
@@ -1893,6 +1915,11 @@
         </section>
 
         <div id="composer-wrap">
+            <div id="text-index-status" role="status" aria-live="polite">
+                <span id="text-index-message">Pliki nie zostały jeszcze zindeksowane; wyszukiwanie bez indeksu.</span>
+                <progress id="text-index-progress" hidden aria-label="Postęp indeksowania plików"></progress>
+                <button class="secondary" id="choose-text-index-drives" type="button" hidden>Wybierz dyski</button>
+            </div>
             <p id="drop-hint">Upuść obrazy, aby dołączyć je do wiadomości</p>
             <div id="attachment-tray" hidden>
                 <p id="attachment-status" role="status" aria-live="polite"></p>
@@ -2426,6 +2453,175 @@
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || `Błąd serwera (${response.status})`);
             return data;
+        }
+
+        let textIndexDrivesLoaded = false;
+        let textIndexActionBusy = false;
+        let textIndexState = null;
+
+        function updateTextIndexButtons() {
+            const active = textIndexState === "indexing" || textIndexState === "stopping";
+            $("save-text-index-drives").disabled = !textIndexDrivesLoaded || textIndexActionBusy
+                || active || textIndexState === null || textIndexState === "unavailable";
+            $("stop-text-index").hidden = !active;
+            $("stop-text-index").disabled = textIndexActionBusy || textIndexState !== "indexing";
+        }
+
+        async function updateTextIndexStatus() {
+            const message = $("text-index-message");
+            const progress = $("text-index-progress");
+            const choose = $("choose-text-index-drives");
+            try {
+                const status = await api("/api/text-search/index-status");
+                textIndexState = status.state;
+                progress.hidden = status.state !== "indexing";
+                choose.hidden = !["not_configured", "disabled", "legacy_confirmation", "stopped"].includes(status.state);
+                $("text-index-legacy").hidden = status.state !== "legacy_confirmation";
+                const size = $("text-index-size");
+                if (status.size_error) {
+                    size.textContent = `Nie można ustalić rozmiaru indeksu: ${status.size_error}`;
+                } else if (typeof status.size_bytes === "number") {
+                    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+                    let value = status.size_bytes;
+                    let unit = 0;
+                    while (value >= 1024 && unit < units.length - 1) {
+                        value /= 1024;
+                        unit++;
+                    }
+                    size.textContent = `Rozmiar indeksu: ${value.toLocaleString("pl-PL", { maximumFractionDigits: 2 })} ${units[unit]}`;
+                } else {
+                    size.textContent = "";
+                }
+                const completed = Object.entries(status.last_indexed_at || {});
+                $("text-index-last-indexed").textContent = completed.length
+                    ? `Ostatnie pełne indeksowanie: ${completed.map(([root, timestamp]) => {
+                        if (timestamp === null) return `${root}: data nieznana`;
+                        const date = new Date(timestamp);
+                        return `${root}: ${Number.isNaN(date.getTime()) ? "nieprawidłowa data" : date.toLocaleString("pl-PL")}`;
+                    }).join("; ")}`
+                    : "";
+                if (status.state === "indexing") {
+                    if (status.total == null) {
+                        progress.removeAttribute("value");
+                        message.textContent = status.path
+                            ? `Indeksowanie „${status.path}”: zliczanie plików; wyszukiwanie bez indeksu.`
+                            : "Przygotowanie indeksowania; wyszukiwanie bez indeksu.";
+                    } else {
+                        progress.max = Math.max(status.total, 1);
+                        progress.value = status.processed;
+                        const eta = status.eta_seconds == null
+                            ? "szacowanie czasu"
+                            : `około ${Math.ceil(status.eta_seconds)} s`;
+                        message.textContent = `Indeksowanie „${status.path}”: ${status.processed}/${status.total} plików, ${eta}; wyszukiwanie bez indeksu.`;
+                    }
+                } else if (status.state === "ready") {
+                    message.textContent = `Zindeksowane dyski: ${status.roots.join(", ")}`;
+                } else if (status.state === "legacy_confirmation") {
+                    message.textContent = "Starszy indeks wymaga potwierdzenia w Narzędziach; wyszukiwanie bez indeksu.";
+                } else if (status.state === "stopping") {
+                    message.textContent = "Przerywanie indeksowania; wyszukiwanie bez indeksu.";
+                } else if (status.state === "stopped") {
+                    message.textContent = "Indeksowanie przerwane; indeks nie jest gotowy. Wyszukiwanie bez indeksu.";
+                } else if (status.state === "error") {
+                    message.textContent = `Indeksowanie nie powiodło się: ${status.error}. Wyszukiwanie bez indeksu.`;
+                } else if (status.state === "unavailable") {
+                    message.textContent = "Indeksowanie niedostępne; wyszukiwanie bez indeksu.";
+                } else if (status.state === "not_configured") {
+                    message.textContent = "Wybierz dyski przed rozpoczęciem indeksowania; wyszukiwanie bez indeksu.";
+                } else if (status.state === "disabled") {
+                    message.textContent = "Indeksowanie wyłączone; wyszukiwanie bez indeksu.";
+                } else {
+                    message.textContent = "Pliki nie zostały jeszcze zindeksowane; wyszukiwanie bez indeksu.";
+                }
+            } catch (error) {
+                textIndexState = "unavailable";
+                progress.hidden = true;
+                choose.hidden = true;
+                $("text-index-legacy").hidden = true;
+                $("text-index-size").textContent = "";
+                $("text-index-last-indexed").textContent = "";
+                message.textContent = `Nie można sprawdzić stanu indeksowania: ${error.message}`;
+            }
+            updateTextIndexButtons();
+            $("text-index-tools-message").textContent = message.textContent;
+            const toolsProgress = $("text-index-tools-progress");
+            toolsProgress.hidden = progress.hidden;
+            toolsProgress.max = progress.max;
+            if (progress.hasAttribute("value")) toolsProgress.value = progress.value;
+            else toolsProgress.removeAttribute("value");
+        }
+
+        async function loadTextIndexDrives() {
+            const list = $("text-index-drives");
+            const message = $("text-index-drives-status");
+            textIndexDrivesLoaded = false;
+            updateTextIndexButtons();
+            try {
+                const data = await api("/api/text-search/drives");
+                list.replaceChildren();
+                const roots = [...data.available, ...data.selected.filter((root) => !data.available.includes(root))];
+                for (const root of roots) {
+                    const label = document.createElement("label");
+                    label.className = "check";
+                    const input = document.createElement("input");
+                    input.type = "checkbox";
+                    input.value = root;
+                    input.checked = data.selected.includes(root);
+                    label.append(input, document.createTextNode(` ${root}${data.available.includes(root) ? "" : " (niedostępny)"}`));
+                    list.append(label);
+                }
+                message.textContent = roots.length ? "" : "Nie wykryto dostępnych dysków.";
+                textIndexDrivesLoaded = true;
+            } catch (error) {
+                message.textContent = error.message;
+            }
+            updateTextIndexButtons();
+        }
+
+        $("save-text-index-drives").addEventListener("click", async () => {
+            const message = $("text-index-drives-status");
+            const roots = Array.from(document.querySelectorAll("#text-index-drives input:checked"), (input) => input.value);
+            textIndexActionBusy = true;
+            updateTextIndexButtons();
+            try {
+                await api("/api/text-search/drives", { method: "PUT", body: JSON.stringify({ roots, rebuild: true }) });
+                message.textContent = roots.length ? "Rozpoczęto ponowne indeksowanie wybranych dysków." : "Indeksowanie wyłączone.";
+                await updateTextIndexStatus();
+            } catch (error) {
+                message.textContent = error.message;
+            } finally {
+                textIndexActionBusy = false;
+                updateTextIndexButtons();
+            }
+        });
+
+        $("stop-text-index").addEventListener("click", async () => {
+            textIndexActionBusy = true;
+            updateTextIndexButtons();
+            try {
+                await api("/api/text-search/stop", { method: "POST" });
+                $("text-index-drives-status").textContent = "";
+                await updateTextIndexStatus();
+            } catch (error) {
+                $("text-index-drives-status").textContent = error.message;
+                await updateTextIndexStatus();
+            } finally {
+                textIndexActionBusy = false;
+                updateTextIndexButtons();
+            }
+        });
+
+        $("choose-text-index-drives").addEventListener("click", () => activateView("tools"));
+
+        for (const [id, trust] of [["trust-text-index", true], ["rebuild-text-index", false]]) {
+            $(id).addEventListener("click", async () => {
+                try {
+                    await api("/api/text-search/legacy", { method: "POST", body: JSON.stringify({ trust }) });
+                    await updateTextIndexStatus();
+                } catch (error) {
+                    $("text-index-drives-status").textContent = error.message;
+                }
+            });
         }
 
         let currentApprovalId = null;
@@ -4792,6 +4988,7 @@
             } else if (tools) {
                 setTitle("Narzędzia");
                 loadTools();
+                loadTextIndexDrives();
             } else {
                 setTitle("Ustawienia");
                 loadModels();
@@ -6523,6 +6720,8 @@ body: JSON.stringify(changes),
         async function init() {
             renderEmpty();
             updateExportState();
+            updateTextIndexStatus();
+            setInterval(updateTextIndexStatus, 2000);
             try {
                 settings = await api("/api/settings");
                 fillSettingsForm();

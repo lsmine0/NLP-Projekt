@@ -52,6 +52,99 @@ PORT = 8000
 
 router = APIRouter()
 
+
+class TextIndexDrivesRequest(BaseModel):
+    roots: list[str]
+    rebuild: bool = False
+
+
+class TextIndexLegacyRequest(BaseModel):
+    trust: bool
+
+
+@router.get("/api/text-search/index-status")
+def text_search_index_status(request: Request):
+    runtime = _state(request).runtime
+    handle = getattr(runtime, "tool_handle", None)
+    index = getattr(handle, "text_search_index", None)
+    if index is None:
+        return {"state": "unavailable"}
+    return index.status()
+
+
+@router.post("/api/text-search/legacy")
+def resolve_text_search_legacy(body: TextIndexLegacyRequest, request: Request):
+    runtime = _state(request).runtime
+    index = getattr(getattr(runtime, "tool_handle", None), "text_search_index", None)
+    if index is None:
+        return error("Indeksowanie jest niedostępne.", 503)
+    try:
+        index.resolve_legacy(body.trust)
+    except ValueError as exc:
+        return error(str(exc), 409)
+    return index.status()
+
+
+@router.post("/api/text-search/stop")
+def stop_text_search_index(request: Request):
+    runtime = _state(request).runtime
+    index = getattr(getattr(runtime, "tool_handle", None), "text_search_index", None)
+    if index is None:
+        return error("Indeksowanie jest niedostępne.", 503)
+    try:
+        with index.config_lock:
+            index.stop()
+    except ValueError as exc:
+        return error(str(exc), 409)
+    return index.status()
+
+
+@router.get("/api/text-search/drives")
+def text_search_drives(request: Request):
+    from tools.FileTools import available_text_index_roots, valid_text_index_root
+
+    state = _state(request)
+    if getattr(getattr(state.runtime, "tool_handle", None), "text_search_index", None) is None:
+        return error("Indeksowanie jest niedostępne.", 503)
+    try:
+        available = available_text_index_roots()
+    except OSError as exc:
+        return error(str(exc), 500)
+    saved = state.settings_store.get().get("text_index_roots")
+    selected = ([root for root in saved if isinstance(root, str) and valid_text_index_root(root)]
+                if isinstance(saved, list) else [])
+    return {"available": available, "selected": selected, "configured": isinstance(saved, list)}
+
+
+@router.put("/api/text-search/drives")
+def set_text_search_drives(body: TextIndexDrivesRequest, request: Request):
+    from tools.FileTools import available_text_index_roots, valid_text_index_root
+
+    state = _state(request)
+    index = getattr(getattr(state.runtime, "tool_handle", None), "text_search_index", None)
+    if index is None:
+        return error("Indeksowanie jest niedostępne.", 503)
+    try:
+        with index.config_lock:
+            available = available_text_index_roots()
+            saved = state.settings_store.get().get("text_index_roots")
+            previous = saved if isinstance(saved, list) else []
+            allowed = {root.casefold(): root for root in [*available, *previous]
+                       if isinstance(root, str) and valid_text_index_root(root)}
+            roots = []
+            for root in body.roots:
+                match = allowed.get(root.casefold())
+                if match is None:
+                    return error("Wybierz wyłącznie dostępne lub wcześniej wybrane dyski.")
+                if match not in roots:
+                    roots.append(match)
+            state.settings_store.update({"text_index_roots": roots})
+            index.configure([Path(root) for root in roots], rebuild=body.rebuild)
+    except OSError as exc:
+        return error(f"Nie można zapisać ustawień indeksowania: {exc}", 500)
+    return {"selected": roots, "configured": True}
+
+
 # Zgodność z dotychczasowymi bezpośrednimi wywołaniami/testami.
 # Nowe instancje ASGI używają wyłącznie własnego app.state.api w lifespan.
 store: ChatStore = None  # type: ignore[assignment]
@@ -521,6 +614,8 @@ def put_settings(changes: dict, request: Request = None):
     sessions = state.sessions
     runtime = state.runtime
     config = model_configuration(state)
+    if "text_index_roots" in changes:
+        return error("Dyski indeksowania należy zmieniać przez /api/text-search/drives.")
 
     # Zamrożone wartości (env/process lock) tylko wtedy, gdy zmieniana jest innej wartości.
     for key, editable, reason in (
