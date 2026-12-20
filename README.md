@@ -188,7 +188,7 @@ trafień. Błędy odczytu pliku są zwracane jako pominięte pliki, zamiast prze
 całe wyszukiwanie. Obowiązuje limit czasu narzędzia; w razie jego osiągnięcia
 wyniki są oznaczone jako niepełne. Skanowanie dysku może trwać dłużej niż limit.
 
-### Narzędzia peryferyjne (jasność, screenshot, głośność, druk)
+### Narzędzia peryferyjne (jasność, screenshot, głośność, powiadomienia, schowek, media, sesja, druk)
 
 Grupa `peripherals` jest domyślnie włączona w `build_tools`. Wszystkie zależności opcjonalne są importowane leniwie — brak pakietu nie blokuje startu aplikacji, tylko daje czytelny błąd z podpowiedzią.
 
@@ -201,18 +201,36 @@ Grupa `peripherals` jest domyślnie włączona w `build_tools`. Wszystkie zależ
 | `take_screenshot` | write | Zapis PNG/JPEG do workspace; opcjonalnie załącznik czatu. |
 | `get_volume` | read | Głośność domyślnego wyjścia i mute. |
 | `set_volume` | write | Głośność bezwzględna, `delta` albo mute. |
+| `list_audio_outputs` | read | Lista urządzeń wyjściowych audio i domyślne. |
+| `set_audio_output` | write | Ustawia domyślne urządzenie wyjściowe. |
+| `send_notification` | write (allow) | Powiadomienie systemowe (Linux/Windows). |
+| `get_clipboard` | read (ask) | Odczyt tekstu ze schowka z limitem znaków. |
+| `set_clipboard` | write (ask) | Zapis tekstu do schowka z limitem znaków. |
+| `get_media_status` | read | Status odtwarzania i metadane. |
+| `media_control` | write | play, pause, play-pause, next, previous, stop. |
+| `lock_screen` | write | Blokada bieżącej sesji pulpitu. |
 | `list_printers` | read | Drukarki i status (CUPS / Windows). |
 | `print_document` | write | PDF/TXT/PNG/JPEG; bez konwersji DOC/DOCX. |
 | `cancel_print_job` | write | Anulowanie zlecenia druku. |
 
-Zależności pip: `screen-brightness-control`, `mss` oraz `pycaw` tylko na Windows. Głośność na Linuksie korzysta z systemowych `pactl` → `wpctl` → `amixer`, a druk z CUPS (`lp`, `lpstat`, `cancel`). Na Windows drukowanie używa PowerShell (`Start-Process -Verb Print`, `Remove-PrintJob`).
+Zależności pip: `screen-brightness-control`, `mss` oraz `pycaw` tylko na Windows. Głośność na Linuksie korzysta z systemowych `pactl` → `wpctl` → `amixer`, a lista/wybór wyjścia z `pactl`. Druk na Linuksie używa CUPS (`lp`, `lpstat`, `cancel`), a na Windows PowerShell (`Start-Process -Verb Print`, `Remove-PrintJob`).
+
+Wsparcie systemowe nowych narzędzi:
+
+- **Powiadomienia:** Linux `notify-send` (pakiet `libnotify-bin`/`libnotify`), Windows toast przez Windows PowerShell (WinRT `ToastNotificationManager`). Limit: tytuł 200 znaków, treść 2000 znaków.
+- **Schowek:** Linux Wayland (`wl-copy`/`wl-paste`) lub X11 (`xclip`/`xsel`), Windows PowerShell `Set-Clipboard`/`Get-Clipboard`. Limit odczytu: domyślnie 2000 znaków (`max_chars`, maks. 10000), zapis maks. 100000 znaków. Obie operacje domyślnie pytają o zgodę (`ask`).
+- **Media:** Linux `playerctl` (MPRIS), Windows SMTC przez Windows PowerShell (Windows 10 1809+). `get_media_status` zwraca listę sesji/playerów.
+- **Wyjście audio:** Linux `pactl`, Windows `pycaw` (lista) + COM `IPolicyConfig` przez PowerShell jako domyślny endpoint.
+- **Blokada ekranu:** Linux `loginctl lock-session` → `xdg-screensaver lock` → `gnome-screensaver-command -l`, Windows `LockWorkStation`.
+- **Powiadomienia** mają politykę `allow`; można ją zmienić w `data/settings.json` (`tool_policies`).
 
 Ograniczenia v1:
 
 - **Screenshot** domyślnie zapisuje plik `screenshots/screenshot-<timestamp>.png`. Obraz nie jest automatycznie przekazywany do modelu — `attach_to_chat=true` dodaje go do czatu, żeby zobaczył go użytkownik w GUI. Na Wayland `mss` może zwrócić czarny obraz; używany jest wtedy fallback `grim` / `gnome-screenshot` / `spectacle`.
-- **Jasność** wymaga `screen-brightness-control`; na Linuksie zewnętrzne monitory przez DDC/CI wymagają dostępu do `i2c-dev` — patrz sekcja niżej.
+- **Jasność** wymaga `screen-brightness-control`; na Linuksie zewnętrzne monitory przez DDC/CI wymagają dostępu do `i2c-dev` — patrz sekcja niżej. Gdy backend nie znajdzie monitorów, narzędzie sprawdza `/sys/class/backlight`, `/dev/i2c-*` i grupę `i2c` i zwraca konkretną podpowiedź.
 - **Druk** obsługuje wyłącznie PDF, TXT, PNG i JPEG. `.doc`/`.docx` trzeba najpierw zapisać jako PDF. Na Windows v1 drukuje tylko na drukarce domyślnej, bez `copies`/`pages`/`duplex`; wywołanie może pokazać okno dialogowe aplikacji.
 - **Głośność** na Linuksie wymaga jednego z `pactl`/`wpctl`/`amixer`; na Windows `pycaw`.
+- **Media i blokada ekranu** na Windows wymagają Windows PowerShell; SMTC wymaga Windows 10 1809 lub nowszego. Weryfikacja toastów/SMTC/COM jest zależna od wersji Windows i wymaga testu na docelowej maszynie.
 
 #### Dostęp do DDC/CI na Linuksie (grupa `i2c`)
 

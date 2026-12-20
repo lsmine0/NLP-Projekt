@@ -19,6 +19,7 @@ from PIL import Image
 from handlers.ToolHandle import ToolHandle, current_tool_session
 from tools.PeripheralCommon import (
     PeripheralError,
+    brightness_hint,
     failure,
     is_linux,
     module_available,
@@ -76,12 +77,31 @@ def _resolve_monitor(sbc, monitor: Any) -> int | str | None:
     return monitor
 
 
+def _no_display_error(error: Any) -> bool:
+    text = str(error).lower()
+    return any(
+        phrase in text
+        for phrase in (
+            "no display",
+            "no monitor",
+            "no backlight",
+            "no panels",
+            "could not find any displays",
+        )
+    )
+
+
+def _brightness_error(message: str, error: Any) -> PeripheralError:
+    hint = brightness_hint() if _no_display_error(error) else None
+    return PeripheralError(message, hint=hint)
+
+
 def _read_brightness(sbc, monitor: int | str | None = None) -> list[int | None]:
     kwargs = {} if monitor is None else {"display": monitor}
     try:
         raw = sbc.get_brightness(**kwargs)
     except Exception as error:  # noqa: BLE001
-        raise PeripheralError(f"Could not read monitor brightness: {error}") from error
+        raise _brightness_error(f"Could not read monitor brightness: {error}", error) from error
     values = raw if isinstance(raw, (list, tuple)) else [raw]
     return [None if value is None else int(value) for value in values]
 
@@ -140,9 +160,14 @@ def list_displays() -> dict[str, Any]:
         ]
 
     if not monitors:
+        hints = ["Install 'mss' or 'screen-brightness-control'."]
+        if is_linux():
+            extra = brightness_hint()
+            if extra:
+                hints.append(extra)
         return failure(
             "No displays could be detected.",
-            hint="Install 'mss' or 'screen-brightness-control'.",
+            hint=" ".join(hints),
         )
     return success(monitors=monitors, warnings=warnings)
 
@@ -158,6 +183,12 @@ def get_brightness(monitor: int | str | None = None) -> dict[str, Any]:
         return failure(str(error))
     except Exception as error:  # noqa: BLE001
         return failure(f"Could not read monitor brightness: {error}")
+
+    if not values:
+        return failure(
+            "Could not read monitor brightness: no displays found.",
+            hint=brightness_hint(),
+        )
 
     records = []
     for index, value in enumerate(values):
@@ -217,7 +248,7 @@ def set_brightness(
     except PeripheralError as error:
         return failure(str(error))
     except Exception as error:  # noqa: BLE001
-        return failure(f"Could not change monitor brightness: {error}")
+        return failure(str(_brightness_error(f"Could not change monitor brightness: {error}", error)))
 
     return get_brightness(monitor=monitor)
 

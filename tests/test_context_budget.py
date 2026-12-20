@@ -55,7 +55,8 @@ def test_compact_tool_schemas_fit_small_context():
     full_tokens = len(json.dumps(full, ensure_ascii=False)) // 4
     compact_tokens = len(json.dumps(compact, ensure_ascii=False)) // 4
     assert compact_tokens < full_tokens
-    assert compact_tokens < 2500
+    # 42 tools with 18 peripherals need a slightly larger compact schema budget.
+    assert compact_tokens < 3000
     assert all(len(item["function"]["description"]) <= 81 for item in compact)
     for item in compact:
         for schema in item["function"]["parameters"].get("properties", {}).values():
@@ -393,4 +394,4 @@ def test_context_budget_keeps_user_message_with_compact_prompt():
 
     assert [message["role"] for message in messages] == ["system", "user"]
     assert messages[-1]["content"] == "Jaka jest aktualna cena dolara?"
-    assert handler._EstimateToolTokens() < 2500
+    assert handler._EstimateToolTokens() < 3000
