@@ -57,6 +57,14 @@ LOCATE_PROMPT = (
 )
 
 
+class LocateFormatError(ValueError):
+    """Model podał ramkę, ale nie w skali 0-1000 z LOCATE_PROMPT (#108).
+
+    Inne modele wizyjne zwracają piksele albo ułamki 0-1. Bez tego błędu piksele kończyły
+    się komunikatem „nie znaleziono”, a ułamki - kilkupikselowym wycinkiem bez ostrzeżenia.
+    """
+
+
 def _tool_names(tool_handle: ToolHandle | None) -> set[str]:
     """Nazwy narzędzi z rejestru - bez kopiowania opisów do prompta."""
     if tool_handle is None:

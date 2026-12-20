@@ -25,6 +25,7 @@ from core.Attachments import (  # noqa: F401
     SEND_MAX_SIDE,
     AttachmentError,
 )
+from core.PromptBuilder import LocateFormatError
 from handlers.ToolHandle import ToolHandle, current_tool_session
 
 # list_attachments zwraca najwyżej tyle pozycji - wynik trafia w kontekst modelu.
@@ -284,6 +285,9 @@ def _locate(attachment, description: str):
         return _failure("Wskazywanie obiektu opisem nie jest dostępne w tej sesji.")
     try:
         found = locate(attachment.id, description)
+    except LocateFormatError:  # #108: inny model, inna skala - nie udajemy, że obiektu nie ma
+        return _failure("Model podał ramkę w nieobsługiwanym formacie (oczekiwana skala 0-1000). "
+                        "Nic nie wycięto.")
     except Exception:  # błąd providera - bez szczegółów połączenia w wyniku narzędzia
         return _failure("Nie udało się ustalić położenia obiektu: błąd modelu.")
     if found is None:

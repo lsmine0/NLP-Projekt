@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import handlers.ContextHandle as Contx
-from core.PromptBuilder import CROP_RULE, LOCATE_PROMPT
+from core.PromptBuilder import CROP_RULE, LOCATE_PROMPT, LocateFormatError
 from core.ModelProvider import ModelProvider, create_provider
 from core.RuntimeConfig import RuntimeConfig
 from handlers.ToolHandle import ToolHandle, use_tool_session
@@ -66,15 +66,29 @@ _CROP_RETRY_NUDGE = (
     "`crop_image` z parametrem object. Jeśli obiektu nie ma na zdjęciu, napisz to wprost."
 )
 
+# #108: najkrótszy bok ramki (ułamek obrazu). Mniejsza to prawie zawsze zły format, nie obiekt.
+_MIN_BOX_SIDE = 0.005
 _BOX_RE = re.compile(r"\[" + r"\s*,\s*".join([r"\s*(\d+(?:\.\d+)?)"] * 4) + r"\s*\]")
 
 
 def _ParseBox(text) -> Optional[tuple]:
-    """Pierwsza poprawna ramka [x1, y1, x2, y2] w skali 0-1000 jako ułamki 0-1 (#98)."""
+    """Pierwsza poprawna ramka [x1, y1, x2, y2] w skali 0-1000 jako ułamki 0-1 (#98).
+
+    None, gdy w odpowiedzi nie ma żadnej ramki (obiektu nie ma). LocateFormatError, gdy
+    ramki są, ale żadna nie pasuje do skali 0-1000 (#108): piksele, ułamki 0-1, odwrócone
+    albo zerowe krawędzie.
+    """
+    found_any = False
     for match in _BOX_RE.finditer(text if isinstance(text, str) else ""):
-        x0, y0, x1, y1 = (float(value) / 1000 for value in match.groups())
-        if x0 < x1 <= 1 and y0 < y1 <= 1:
+        found_any = True
+        values = [float(value) for value in match.groups()]
+        if max(values) <= 1:  # ułamki 0-1: po podzieleniu przez 1000 byłby wycinek na kilka pikseli
+            continue
+        x0, y0, x1, y1 = (value / 1000 for value in values)
+        if x0 < x1 <= 1 and y0 < y1 <= 1 and min(x1 - x0, y1 - y0) >= _MIN_BOX_SIDE:
             return x0, y0, x1, y1
+    if found_any:
+        raise LocateFormatError(text)
     return None
 
 
