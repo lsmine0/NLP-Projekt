@@ -2462,6 +2462,11 @@ def list_voice_commands(request: Request = None):
         "enabled": _voice_control_enabled(state),
         "audio_enabled": state.audio_enabled,
         "commands": _voice_control(state).list_commands(),
+        "voice_auth": (
+            _voice_control(state).authorizer.status()
+            if callable(getattr(_voice_control(state).authorizer, "status", None))
+            else {"enabled": _voice_control(state).authorizer is not None}
+        ),
     }
 
 

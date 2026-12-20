@@ -241,3 +241,7 @@ screenshots/
 
 # Bundled frontend vendor libraries
 frontend/vendor/
+
+# Prywatne dane weryfikacji głosu
+data/voice_auth/
+voice_auth_private/

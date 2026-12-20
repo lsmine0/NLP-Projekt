@@ -1,0 +1,6 @@
+# Local speaker verification, optional; model is downloaded explicitly (~30 MB).
+numpy>=1.26,<3
+scipy>=1.11,<2
+sherpa-onnx>=1.12.20,<3
+soundfile>=0.12,<1
+sounddevice>=0.4.6,<1

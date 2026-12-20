@@ -1596,6 +1596,9 @@ def run_cli(runtime: AppRuntime, *, auto_listen: bool = False) -> int:
         provider_warning=provider_warning,
     )
 
+    if getattr(getattr(runtime, "voice_control", None), "authorizer", None) is not None:
+        print("[Głos] Weryfikacja mówcy włączona. Wszystkie polecenia głosowe wymagają zgodnego profilu.")
+
     show_thinking_live = False
     last_thinking = ""
     last_user_prompt: str | None = None

@@ -378,3 +378,11 @@ również opcjonalnie w API przez `NLP_MCP_CONFIG`.
 [Instrukcja uruchomienia i dodania aplikacji](docs/INTEGRATIONS.md) ·
 [Wyniki sprawdzenia i ograniczenia](reports/INTEGRATIONS_VALIDATION.md) ·
 [Rzeczywista demonstracja JSON](reports/integration_demo.json)
+
+## Weryfikacja mówcy (#106)
+
+Opcjonalny `core/VoiceAuth.py` porównuje głos z lokalnie zarejestrowanym profilem
+(CAM++ / Sherpa-ONNX na CPU). Instalacja, rejestracja, test własnego głosu i
+ograniczenia: [docs/VOICE_AUTH.md](docs/VOICE_AUTH.md). Włączenie w GUI/CLI:
+`NLP_VOICE_AUTH=1`; model i profil muszą być przygotowane wcześniej. Moduł nie
+wykrywa odtwarzania nagrań/deepfake i nie zastępuje silnego uwierzytelniania.

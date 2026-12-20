@@ -1730,6 +1730,7 @@
             </label>
 
             <h3>Głos</h3>
+            <p id="voice-auth-status" class="settings-hint" role="status">Sprawdzanie weryfikacji głosu…</p>
             <label class="check"><input id="tts-enabled" type="checkbox"> Czytaj odpowiedzi na głos</label>
             <label class="check"><input id="stt-auto-send" type="checkbox"> Wysyłaj automatycznie po rozpoznaniu mowy</label>
             <label class="check"><input id="voice-control-enabled" type="checkbox"> Sterowanie interfejsem komendami głosowymi</label>
@@ -5842,7 +5843,23 @@
             return modelPicker;
         }
 
+        async function refreshVoiceAuthStatus() {
+            const element = $("voice-auth-status");
+            try {
+                const result = await api("/api/voice/commands");
+                const auth = result.voice_auth || {};
+                element.textContent = auth.enabled
+                    ? (auth.profile_exists && auth.model_exists
+                        ? "Weryfikacja głosu jest włączona. Komendy przyjmuje tylko zarejestrowany głos."
+                        : "Weryfikacja głosu jest włączona, ale wymaga przygotowania modelu i profilu. Komendy głosowe są blokowane.")
+                    : "Weryfikacja głosu jest wyłączona. Instrukcja włączenia: docs/VOICE_AUTH.md.";
+            } catch (_) {
+                element.textContent = "Nie udało się sprawdzić stanu weryfikacji głosu.";
+            }
+        }
+
         function fillSettingsForm() {
+            refreshVoiceAuthStatus();
             const audioOff = settings.audio_enabled === false;
             $("ollama-endpoint").value = settings.ollama_endpoint ?? "";
             setModelPicker(settings.ollama_model ?? "", { custom: !settings.ollama_model });
