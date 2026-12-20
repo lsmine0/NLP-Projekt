@@ -80,19 +80,6 @@ Jedna próba na każdy punkt, osobny katalog danych, `qwen3.5:9b`:
 - Zdjęcie grupy i „Wytnij twarz osoby po lewej.”: pytanie o zgodę dla `crop_image(object="twarz osoby po lewej")`, po zgodzie wycinek z twarzą osoby po lewej (ramka 862, 342, 994, 539). W logu: „Detektor obiektów … wczytany (cuda)”. Pierwsza odpowiedź przyszła po ok. 15 s, bo detektor się wczytywał.
 - „Wytnij kota.” w tej samej rozmowie: model odpowiedział, że kota na zdjęciu nie ma, i nie wywołał narzędzia.
 
-## Jak powtórzyć
-
-Surowe wyniki (JSON z wywołaniami narzędzi i odpowiedziami modeli) nie są w repozytorium. Powstają przy każdym uruchomieniu obok raportów `.md`. Z nich pochodzą m.in. opisy, które agent przekazał do `crop_image` przy chybieniach, i surowe ramki modeli przytoczone wyżej.
-
-```sh
-python CropBenchmark.py --model qwen3.5:9b --images ../test_zdjecia --locator detector
-python CropBenchmark.py --model qwen3.5:9b --images ../test_zdjecia --locator detector --square 1000
-python benchmarks/locate_benchmark.py --images ../test_zdjecia --locator model --model qwen3.5:9b --model qwen2.5vl:7b --model gemma3:12b --model moondream
-python benchmarks/locate_benchmark.py --images ../test_zdjecia --locator detector --model qwen3.5:9b
-```
-
-`CropBenchmark.py` zapisuje `reports/crop_qwen3.5-9b_detector*`; w repozytorium te raporty mają przedrostek `crop_108_`.
-
 ## Środowisko
 
 `qwen3.5:9b` (Q4_K_M), Ollama 0.40.17, RTX 5070 Ti 16 GB, Windows 11, Python 3.11, torch 2.11.0+cu128, transformers 5.2.0, gałąź `108-cropowanie`.
