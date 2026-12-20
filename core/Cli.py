@@ -4,6 +4,7 @@ from collections import deque
 import contextlib
 import json
 import os
+import queue
 import re
 import shutil
 import socket
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 from core import Logger
 from core.ModelProvider import get_model_names
 from core.AgentAdapter import AgentBase
+from core.VoiceControl import VoiceCommandResult, VoiceControl, normalize_voice_text
 
 if TYPE_CHECKING:
     from core.ModelSetup import ModelSetupService
@@ -93,39 +95,108 @@ def _render_cli_banner(
     print(pad_line(f"Głos:     {audio_color}", 10 + len(audio_status)))
     print(f"\033[38;5;208m├{div_bar}┤\033[0m")
 
-    line1_vis = "Komendy:  /voice (mikrofon)       /devices (mikrofony)"
-    line1_sty = "Komendy:  \033[36m/voice\033[0m (mikrofon)       \033[36m/devices\033[0m (mikrofony)"
-    line2_vis = "          /think (myślenie)       /think live (na żywo)"
-    line2_sty = "          \033[36m/think\033[0m (myślenie)       \033[36m/think live\033[0m (na żywo)"
-    line3_vis = "          /tts (głos ON/OFF)      /logs [show|audit]"
-    line3_sty = "          \033[36m/tts\033[0m (głos ON/OFF)      \033[36m/logs [show|audit]\033[0m"
-    line4_vis = "          /chats (historia)       /load <id> (wznów)"
-    line4_sty = "          \033[36m/chats\033[0m (historia)       \033[36m/load <id>\033[0m (wznów)"
-    line5_vis = "          /export [txt|md]        /reset (nowy czat)"
-    line5_sty = "          \033[36m/export [txt|md]\033[0m        \033[36m/reset\033[0m (nowy czat)"
-    line6_vis = "          /hardware (sprzęt)      /models (wybierz model)"
-    line6_sty = "          \033[36m/hardware\033[0m (sprzęt)      \033[36m/models\033[0m (wybierz model)"
-    line7_vis = "          /setup (kreator)        /apikey (klucz API)"
-    line7_sty = "          \033[36m/setup\033[0m (kreator)        \033[36m/apikey\033[0m (klucz API)"
-    line8_vis = "          exit (wyjście)"
-    line8_sty = "          \033[36mexit\033[0m (wyjście)"
+    line1_vis = "Komendy:  /voice (mikrofon)    /listen (Hey Jarvis)"
+    line1_sty = "Komendy:  \033[36m/voice\033[0m (mikrofon)    \033[36m/listen\033[0m (Hey Jarvis)"
+    line2_vis = "          /tts (głos ON/OFF)   /chats (historia)"
+    line2_sty = "          \033[36m/tts\033[0m (głos ON/OFF)   \033[36m/chats\033[0m (historia)"
+    line3_vis = "          /reset (nowy czat)   exit (wyjście)"
+    line3_sty = "          \033[36m/reset\033[0m (nowy czat)   \033[36mexit\033[0m (wyjście)"
+    hint_vis = "Więcej komend znajdziesz w komendzie /help"
+    hint_sty = "\033[2mWięcej komend znajdziesz w komendzie /help\033[0m"
 
     print(pad_line(line1_sty, len(line1_vis)))
     print(pad_line(line2_sty, len(line2_vis)))
     print(pad_line(line3_sty, len(line3_vis)))
-    print(pad_line(line4_sty, len(line4_vis)))
-    print(pad_line(line5_sty, len(line5_vis)))
-    print(pad_line(line6_sty, len(line6_vis)))
-    print(pad_line(line7_sty, len(line7_vis)))
-    print(pad_line(line8_sty, len(line8_vis)))
+    print(pad_line(hint_sty, len(hint_vis)))
 
     print(f"\033[38;5;208m╰{bottom_bar}╯\033[0m\n")
     if provider_warning:
         print(f"\033[33m[Uwaga] {provider_warning}\033[0m")
         print(
-            "\033[2mTryb offline: działają komendy (/setup, /models, /hardware, /apikey, /chats, /load, /export, "
-            "/tts, /devices, /logs, /reset, exit). Po uruchomieniu serwera modeli CLI połączy się automatycznie.\033[0m\n"
+            "\033[2mTryb offline: wpisz /help, aby zobaczyć dostępne komendy "
+            "(np. /setup, /models, /chats, /tts, exit). "
+            "Po uruchomieniu serwera modeli CLI połączy się automatycznie.\033[0m\n"
         )
+
+
+def _render_cli_voice_commands(runtime: AppRuntime) -> None:
+    """Wypisuje dostępne lokalne komendy głosowe obsługiwane w trybie CLI."""
+    vc = getattr(runtime, "voice_control", None) or VoiceControl()
+    enabled = bool(runtime.settings.get("voice_control_enabled", True))
+    status_label = "\033[32mWŁĄCZONE\033[0m" if enabled else "\033[33mWYŁĄCZONE\033[0m"
+    print(f"\n\033[1mKomendy głosowe (/voice)\033[0m [sterowanie: {status_label}]:")
+    for spec in vc.commands:
+        if not spec.cli_supported:
+            continue
+        samples = (
+            list(dict.fromkeys([*spec.phrases[:2], *spec.phrases[-2:]]))
+            if len(spec.phrases) >= 4
+            else list(spec.phrases[:3])
+        )
+        aliases = ", ".join(f"„{phrase}”" for phrase in samples)
+        print(f"  \033[36m{spec.action:<16}\033[0m {aliases} — {spec.description}")
+    print()
+
+
+def _render_cli_help(runtime: AppRuntime, topic: str = "") -> None:
+    """Wypisuje pełną listę komend CLI oraz opcjonalnie same komendy głosowe."""
+    normalized_topic = (topic or "").strip().lower()
+    if normalized_topic in ("voice", "glos", "głos", "audio"):
+        _render_cli_voice_commands(runtime)
+        return
+
+    groups: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+        (
+            "Głos i audio",
+            (
+                ("/voice", "nagrywanie komendy lub pytania z mikrofonu"),
+                ("/listen", "ciągłe nasłuchiwanie słowa wybudzającego („Hey Jarvis”)"),
+                ("/voice commands", "lista rozpoznawanych komend głosowych"),
+                ("/tts [on|off|test|tekst]", "przełączenie czytania odpowiedzi lub test mowy"),
+                ("/devices [id]", "lista mikrofonów / wybór urządzenia wejściowego"),
+            ),
+        ),
+        (
+            "Rozmowa i historia",
+            (
+                ("/chats", "lista zapisanych rozmów"),
+                ("/load <nr|id>", "wznowienie zapisanej rozmowy"),
+                ("/reset", "wyczyszczenie kontekstu (nowy czat)"),
+                ("/export [md|txt]", "eksport aktywnej rozmowy do pliku"),
+            ),
+        ),
+        (
+            "Model i konfiguracja",
+            (
+                ("/models", "wybór pobranego modelu"),
+                ("/setup", "kreator wyboru silnika i instalacji modelu"),
+                ("/hardware", "inspekcja sprzętu (CPU, GPU, RAM, dysk)"),
+                ("/apikey", "ustawienie klucza API w pamięci sesji"),
+            ),
+        ),
+        (
+            "Podgląd i diagnostyka",
+            (
+                ("/think", "wyświetlenie procesu myślenia z ostatniej odpowiedzi"),
+                ("/think live", "włączenie/wyłączenie myślenia na żywo"),
+                ("/logs [on|off|show|audit|path]", "logi diagnostyczne i audyt narzędzi"),
+            ),
+        ),
+        (
+            "Pomoc i sesja",
+            (
+                ("/help [voice]", "wyświetlenie tej listy komend (aliasy: /pomoc, /?)"),
+                ("exit / quit", "zakończenie sesji Jarvis CLI"),
+            ),
+        ),
+    )
+
+    print("\n\033[1m=== Dostępne komendy Jarvis CLI ===\033[0m")
+    for group_name, items in groups:
+        print(f"\n\033[1;33m{group_name}:\033[0m")
+        for command, desc in items:
+            print(f"  \033[36m{command:<30}\033[0m {desc}")
+    _render_cli_voice_commands(runtime)
 
 
 def _cli_tool_summary(event: dict) -> str:
@@ -136,9 +207,192 @@ def _cli_tool_summary(event: dict) -> str:
     return f"{event.get('tool')} [{source_label}] ryzyko: {risk}"
 
 
-def _cli_approval(runtime: AppRuntime, event: dict) -> str:
+_BARE_WAKE_RE = re.compile(
+    r"^(?:hej|hey|hay|hi|ej)?\s*(?:jarvis|dzarwis|jarwis|garvis)$"
+)
+_CLI_APPROVAL_NEG_RE = re.compile(
+    r"\b(?:nie|odm\w*|odrzuc\w*|anuluj\w*|deny|reject|decline|refuse|no)\b"
+)
+_CLI_APPROVAL_ALLOW_RE = re.compile(
+    r"\b(?:[zcs]ezw\w*|pozw\w*|akcept\w*|zatwierdz\w*|zgadzam\w*|zgoda|potwierdz\w*|tak|allow|approve|accept|confirm|yes)\b"
+)
+
+
+def _parse_cli_approval_text(text: str, *, allow_session: bool) -> tuple[str | None, bool]:
+    """Rozpoznaje decyzję zgody z transkrypcji albo wykrywa samo wywołanie 'Hey Jarvis'."""
+    norm = normalize_voice_text(text)
+    if not norm:
+        return None, False
+    if _BARE_WAKE_RE.match(norm):
+        return None, True
+    if "w sesji" in norm or "session" in norm:
+        return ("allow_session" if allow_session else "allow_once"), False
+    has_neg = bool(_CLI_APPROVAL_NEG_RE.search(norm))
+    has_allow = bool(_CLI_APPROVAL_ALLOW_RE.search(norm))
+    if has_allow and not has_neg:
+        return "allow_once", False
+    if has_neg:
+        return "deny", False
+    return None, False
+
+
+def _drain_voice_queue(voice_events: queue.Queue[Any]) -> None:
+    while True:
+        try:
+            voice_events.get_nowait()
+        except queue.Empty:
+            return
+
+
+def _poll_windows_approval_key(allow_session: bool) -> str | None:
+    if os.name != "nt" or not sys.stdin.isatty():
+        return None
+    try:
+        import msvcrt
+    except ImportError:
+        return None
+    while msvcrt.kbhit():
+        ch = msvcrt.getwch().lower()
+        if ch in ("1", "a"):
+            return "allow_once"
+        if ch in ("2", "s"):
+            if allow_session:
+                return "allow_session"
+            print("\n\033[33mTa zgoda może być udzielona tylko jednorazowo.\033[0m")
+        elif ch in ("3", "d"):
+            return "deny"
+    return None
+
+
+def _cli_voice_approval_decision(
+    runtime: AppRuntime,
+    event: dict,
+    voice_events: queue.Queue[Any],
+) -> str:
+    """Czeka na głosową (lub opcjonalnie klawiszową) decyzję zgody w trybie /listen."""
+    allow_session = event.get("allow_session") is not False
+    wake_word = getattr(runtime, "wake_word", None)
+    broker = getattr(runtime, "interaction_broker", None)
+    approval_id = event.get("id")
+
+    _drain_voice_queue(voice_events)
+
+    def _trigger() -> None:
+        fn = getattr(wake_word, "trigger_recording", None)
+        if callable(fn):
+            try:
+                fn(no_speech_timeout=10.0)
+            except Exception:
+                pass
+
+    _trigger()
+    if allow_session:
+        print(
+            "\033[36mZgoda głosowa: powiedz „zezwól raz”, „zezwól w sesji” lub „odmów” "
+            "(albo „Hey Jarvis”; klawisze 1/2/3, Ctrl+C = odmów)\033[0m",
+            flush=True,
+        )
+    else:
+        print(
+            "\033[36mZgoda głosowa: powiedz „zezwól raz” lub „odmów” "
+            "(albo „Hey Jarvis”; klawisze 1/3, Ctrl+C = odmów)\033[0m",
+            flush=True,
+        )
+
+    retries = 0
+    try:
+        while True:
+            key_decision = _poll_windows_approval_key(allow_session)
+            if key_decision is not None:
+                return key_decision
+
+            if broker is not None and approval_id and broker.pending(approval_id) is None:
+                return "deny"
+
+            try:
+                ev = voice_events.get(timeout=0.15)
+            except queue.Empty:
+                continue
+
+            ev_type = getattr(ev, "type", None) or (ev.get("type") if isinstance(ev, dict) else "")
+            ev_data = getattr(ev, "data", None) if not isinstance(ev, dict) else ev
+            ev_data = ev_data or {}
+
+            if ev_type == "wake_word_detected":
+                print("\033[36m[WakeWord] Wybudzono („Hey Jarvis”) — powiedz decyzję…\033[0m", flush=True)
+            elif ev_type == "recording_started":
+                print("\033[2m[WakeWord] Słucham decyzji…\033[0m", flush=True)
+            elif ev_type == "transcribing":
+                print("\033[2m[WakeWord] Rozpoznawanie decyzji…\033[0m", flush=True)
+            elif ev_type == "no_speech":
+                print("\033[2m[WakeWord] Nie usłyszano decyzji — powiedz „Hey Jarvis” lub użyj klawiszy 1/2/3.\033[0m", flush=True)
+            elif ev_type == "auth_rejected":
+                cmd_data = ev_data.get("command") or {}
+                msg = cmd_data.get("message") or "Odrzucono decyzję: brak autoryzacji głosowej."
+                print(f"\033[31m[VoiceControl] {msg}\033[0m", flush=True)
+            elif ev_type == "error":
+                print(f"\033[31m[WakeWord] {ev_data.get('message') or 'Błąd nasłuchiwania.'}\033[0m", flush=True)
+            elif ev_type == "command_executed":
+                cmd_raw = ev_data.get("command") or {}
+                action = cmd_raw.get("action") if isinstance(cmd_raw, dict) else getattr(cmd_raw, "action", None)
+                text = str(ev_data.get("text") or "").strip()
+                if text:
+                    print(f"\033[2mRozpoznano:\033[0m {text}", flush=True)
+                if action == "approval_allow":
+                    return "allow_once"
+                if action == "approval_allow_session":
+                    if not allow_session:
+                        print("\033[33mTa zgoda może być udzielona tylko jednorazowo.\033[0m", flush=True)
+                        return "allow_once"
+                    return "allow_session"
+                if action in ("approval_deny", "stop_generation"):
+                    return "deny"
+                retries += 1
+                if retries <= 3:
+                    print(
+                        f"\033[33m[VoiceControl] Powiedz „zezwól raz”, „zezwól w sesji” lub „odmów” (zamiast '{action}').\033[0m",
+                        flush=True,
+                    )
+                    _trigger()
+            elif ev_type == "transcript_ready":
+                text = str(ev_data.get("text") or "").strip()
+                if not text:
+                    continue
+                print(f"\033[2mRozpoznano:\033[0m {text}", flush=True)
+                decision, is_bare_wake = _parse_cli_approval_text(text, allow_session=allow_session)
+                if is_bare_wake:
+                    print("\033[36m[WakeWord] Wybudzono („Hey Jarvis”) — powiedz decyzję…\033[0m", flush=True)
+                    _trigger()
+                    continue
+                if decision is not None:
+                    return decision
+                retries += 1
+                if retries <= 3:
+                    print(
+                        f"\033[33m[VoiceControl] Nie rozpoznano decyzji („{text}”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…\033[0m",
+                        flush=True,
+                    )
+                    _trigger()
+                else:
+                    print(
+                        f"\033[33m[VoiceControl] Nie rozpoznano decyzji („{text}”) — powiedz „Hey Jarvis” lub naciśnij 1/2/3.\033[0m",
+                        flush=True,
+                    )
+    except KeyboardInterrupt:
+        print("\n\033[33m[Przerwano — odmówiono użycia narzędzia]\033[0m")
+        return "deny"
+
+
+def _cli_approval(
+    runtime: AppRuntime,
+    event: dict,
+    *,
+    voice_events: queue.Queue[Any] | None = None,
+) -> str:
     print("\n\033[33m╭─ Zgoda na narzędzie ─────────────────────────╮\033[0m")
     print(f"\033[33m│\033[0m {_cli_tool_summary(event)}")
+    if event.get("description"):
+        print(event["description"])
     args = event.get("arguments") or {}
     if args:
         import json
@@ -146,9 +400,25 @@ def _cli_approval(runtime: AppRuntime, event: dict) -> str:
         for line in json.dumps(args, ensure_ascii=False, indent=2).splitlines():
             print(f"\033[2m│ {line}\033[0m")
     print("\033[33m╰──────────────────────────────────────────────╯\033[0m")
+    wake_word = getattr(runtime, "wake_word", None)
+    if voice_events is not None and wake_word is not None and getattr(wake_word, "is_running", False):
+        decision = _cli_voice_approval_decision(runtime, event, voice_events)
+        broker = runtime.interaction_broker
+        if broker is None:
+            return decision
+        result = broker.resolve_approval(event["id"], decision)
+        if result.ok:
+            state = {"allow_once": "zezwolono raz", "allow_session": "zezwolono w sesji", "deny": "odmówiono"}[decision]
+            print(f"\033[2m[{state}]\033[0m")
+            return decision
+        print(f"\033[31mNie można rozstrzygnąć zgody: {result.code}\033[0m")
+        return decision
     while True:
         try:
-            choice = input("Zgoda: [1/a] raz  [2/s] w sesji  [3/d] odmów (domyślnie 3): ").strip().lower()
+            prompt = ("Zgoda: [1/a] raz  [3/d] odmów (domyślnie 3): "
+                      if event.get("allow_session") is False else
+                      "Zgoda: [1/a] raz  [2/s] w sesji  [3/d] odmów (domyślnie 3): ")
+            choice = input(prompt).strip().lower()
         except (EOFError, KeyboardInterrupt):
             choice = "3"
         decision = {
@@ -156,6 +426,9 @@ def _cli_approval(runtime: AppRuntime, event: dict) -> str:
             "2": "allow_session", "s": "allow_session",
             "3": "deny", "d": "deny",
         }.get(choice, "deny")
+        if decision == "allow_session" and event.get("allow_session") is False:
+            print("Ta zgoda może być udzielona tylko jednorazowo.")
+            continue
         broker = runtime.interaction_broker
         if broker is None:
             return decision
@@ -968,7 +1241,347 @@ def run_cli_setup(runtime: AppRuntime) -> int:
     return 0
 
 
-def run_cli(runtime: AppRuntime) -> int:
+def _execute_cli_voice_command(
+    runtime: AppRuntime,
+    agent: AgentBase,
+    vc_res: VoiceCommandResult,
+    current_chat_id: str | None,
+    last_thinking: str,
+    last_user_prompt: str | None,
+    *,
+    in_listen_mode: bool = False,
+) -> tuple[str, str | None, str, str | None, str | None]:
+    """Wykonuje lokalną komendę głosową w CLI bez wysyłania jej do LLM."""
+    if not vc_res.authorized:
+        print(f"\033[31m[VoiceControl] {vc_res.message}\033[0m\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    action = vc_res.action
+    if action in ("stop_tts", "stop_generation"):
+        runtime.tts.stop()
+        print("\033[32m[VoiceControl] Zatrzymano odtwarzanie głosu.\033[0m\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    if action == "new_chat":
+        agent.reset()
+        _bind_cli_chat(agent, runtime, None)
+        if runtime.interaction_broker is not None:
+            runtime.interaction_broker.clear_session_allows()
+        print("\033[32m[VoiceControl] Rozpoczęto nową rozmowę.\033[0m\n")
+        return "handled", None, "", None, None
+
+    if action in ("tts_on", "tts_off"):
+        new_tts = action == "tts_on"
+        runtime.settings_store.update({"tts_enabled": new_tts})
+        if not new_tts:
+            runtime.tts.stop()
+        state_str = "\033[32mWŁĄCZONA\033[0m" if new_tts else "\033[31mWYŁĄCZONA\033[0m"
+        print(f"[VoiceControl] Automatyczna synteza mowy (TTS): {state_str}.\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    if action == "retry_response":
+        if not last_user_prompt:
+            print("\033[33m[VoiceControl] Brak poprzedniej wiadomości do ponowienia.\033[0m\n")
+            return "handled", current_chat_id, last_thinking, last_user_prompt, None
+        print(f"\033[32m[VoiceControl] Ponawiam: {last_user_prompt}\033[0m")
+        return "retry", current_chat_id, last_thinking, last_user_prompt, last_user_prompt
+
+    if action == "start_listening":
+        msg = (
+            "Tryb nasłuchiwania jest już aktywny."
+            if in_listen_mode
+            else "Użyj /listen, aby włączyć ciągłe nasłuchiwanie („Hey Jarvis”)."
+        )
+        print(f"\033[2m[VoiceControl] {msg}\033[0m\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    if action == "stop_listening":
+        if in_listen_mode:
+            print("\033[32m[WakeWord] Zatrzymano nasłuchiwanie.\033[0m\n")
+            return "stop_listen", current_chat_id, last_thinking, last_user_prompt, None
+        print("\033[2m[VoiceControl] Nasłuchiwanie mikrofonu jest już zatrzymane.\033[0m\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    if action == "exit_app":
+        print("\033[2mDo widzenia!\033[0m")
+        return "exit", current_chat_id, last_thinking, last_user_prompt, None
+
+    if action in ("approval_allow", "approval_allow_session", "approval_deny"):
+        print("\033[33m[VoiceControl] Brak oczekującej zgody na narzędzie.\033[0m\n")
+        return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+    print(
+        f"\033[33m[VoiceControl] Komenda '{action}' jest dostępna tylko w trybie GUI.\033[0m\n"
+    )
+    return "handled", current_chat_id, last_thinking, last_user_prompt, None
+
+
+def _run_cli_chat_turn(
+    runtime: AppRuntime,
+    agent: AgentBase,
+    user_input: str,
+    current_chat_id: str | None,
+    last_thinking: str,
+    last_user_prompt: str | None,
+    *,
+    provider_lock: threading.Lock,
+    show_thinking_live: bool,
+    voice_events: queue.Queue[Any] | None = None,
+) -> tuple[str | None, str, str | None]:
+    """Wysyła pojedynczą wypowiedź do agenta i obsługuje strumień odpowiedzi."""
+    ready, ready_msg = _ensure_cli_provider_ready(
+        runtime, agent, provider_lock=provider_lock
+    )
+    if not ready:
+        print(f"\033[33m[System] {ready_msg}\033[0m")
+        print(
+            "\033[2mTryb offline — wpisz /help, aby zobaczyć dostępne komendy "
+            "(np. /setup, /models, /chats, /tts, /reset, exit).\033[0m\n"
+        )
+        return current_chat_id, last_thinking, last_user_prompt
+
+    if current_chat_id is None:
+        current_chat_id = str(runtime.chat_store.create()["id"])
+        _cleanup_cli_chats(runtime)
+        _bind_cli_chat(agent, runtime, current_chat_id)
+    last_user_prompt = user_input
+    runtime.chat_store.append(current_chat_id, "user", user_input)
+
+    thinking_parts: list[str] = []
+    reply_parts: list[str] = []
+    in_thinking = False
+    header_printed = False
+    interrupted = False
+
+    try:
+        for event in agent.stream(user_input):
+            if event["type"] == "thinking":
+                text = event["text"]
+                thinking_parts.append(text)
+                if show_thinking_live:
+                    if not in_thinking:
+                        print("\n\033[35m[Thinking]\033[0m ", end="", flush=True)
+                        in_thinking = True
+                    print(text, end="", flush=True)
+                elif not in_thinking:
+                    print("\r\033[2mJarvis myśli...\033[0m", end="", flush=True)
+                    in_thinking = True
+
+            elif event["type"] == "token":
+                if in_thinking:
+                    if show_thinking_live:
+                        print("\n")
+                    else:
+                        print("\r" + " " * 30 + "\r", end="", flush=True)
+                    in_thinking = False
+                if not header_printed:
+                    header_printed = True
+                token_text = event["text"]
+                reply_parts.append(token_text)
+                print(token_text, end="", flush=True)
+
+            elif event["type"] == "approval_required":
+                _cli_approval(runtime, event, voice_events=voice_events)
+            elif event["type"] == "user_input_required":
+                _cli_question(runtime, event)
+            elif event["type"] in ("approval_pending", "question_pending"):
+                continue
+            elif event["type"] == "warning":
+                Logger.printWarning(event["message"])
+            elif event["type"] == "stream_end":
+                reason = event.get("reason") or "error"
+                interrupted = reason not in ("complete", "length")
+                if interrupted:
+                    print(
+                        "\n\033[33m[Jarvis] Odpowiedź przerwana "
+                        f"({reason}). Możesz kontynuować rozmowę.\033[0m"
+                    )
+            elif event["type"] == "answer_reset":
+                reply_parts.clear()
+                thinking_parts.clear()
+                header_printed = False
+                in_thinking = False
+                print("\n\033[33m[Retry]\033[0m Model opisał wywołanie narzędzia w treści — ponawiam z tool_calls.")
+            elif event["type"] == "tool_start":
+                print(f"\n\033[2m[tool] {_cli_tool_summary(event)}\033[0m")
+            elif event["type"] == "tool_result":
+                status = event.get("status", "ok")
+                color = "\033[32m" if status == "ok" else "\033[31m"
+                print(f"\033[2m[tool] {event.get('tool')}: {color}{status}\033[0m")
+            elif event["type"] == "error":
+                interrupted = True
+                if in_thinking:
+                    print("\r" + " " * 30 + "\r", end="", flush=True)
+                    in_thinking = False
+                print()
+                Logger.printError(event["message"])
+    except KeyboardInterrupt:
+        interrupted = True
+        flow = getattr(agent, "flow", None)
+        broker = getattr(runtime, "interaction_broker", None)
+        if broker is not None and flow is not None and getattr(flow, "run_id", None):
+            broker.cancel_run(flow.run_id)
+        print("\n\033[33m[Jarvis] Generowanie przerwane.\033[0m")
+
+    if in_thinking and not header_printed:
+        print("\r" + " " * 30 + "\r\033[2m(brak odpowiedzi)\033[0m", end="", flush=True)
+
+    last_thinking = "".join(thinking_parts).strip()
+    if last_thinking and not show_thinking_live:
+        print("\n\033[2m  (wpisz /think, aby zobaczyć proces myślenia)\033[0m\n")
+    else:
+        print("\n")
+
+    full_reply = "".join(reply_parts).strip()
+    stored_reply = "".join(reply_parts)
+    if last_thinking and "<think>" not in stored_reply:
+        stored_reply = f"<think>{''.join(thinking_parts)}</think>\n{stored_reply}"
+    if interrupted:
+        stored_reply = f"{stored_reply}\n<stopped/>".strip()
+    if stored_reply or interrupted:
+        runtime.chat_store.append(current_chat_id, "assistant", stored_reply)
+
+    if full_reply and not interrupted and runtime.audio_enabled and runtime.settings.get("tts_enabled"):
+        _cli_speak(runtime, full_reply)
+
+    return current_chat_id, last_thinking, last_user_prompt
+
+
+def _run_cli_listen_loop(
+    runtime: AppRuntime,
+    agent: AgentBase,
+    current_chat_id: str | None,
+    last_thinking: str,
+    last_user_prompt: str | None,
+    *,
+    provider_lock: threading.Lock,
+    show_thinking_live: bool,
+) -> tuple[bool, str | None, str, str | None]:
+    """Ciągła pętla nasłuchiwania wake word w CLI (/listen)."""
+    wake_word = getattr(runtime, "wake_word", None)
+    if not runtime.audio_enabled or wake_word is None:
+        print("\033[31m[System] Nasłuchiwanie wake word jest niedostępne (--no-audio).\033[0m\n")
+        return False, current_chat_id, last_thinking, last_user_prompt
+
+    event_queue: queue.Queue[Any] = queue.Queue()
+    listener = lambda ev: event_queue.put(ev)
+    wake_word.add_listener(listener)
+    try:
+        try:
+            wake_word.start()
+        except Exception as exc:
+            print(f"\033[31m[WakeWord] Nie można uruchomić nasłuchiwania: {exc}\033[0m\n")
+            return False, current_chat_id, last_thinking, last_user_prompt
+
+        model_label = getattr(getattr(wake_word, "config", None), "model", "hey_jarvis")
+        print(
+            f"\033[32m[WakeWord] Nasłuchuję słowa „{model_label}”… "
+            "(powiedz „zakończ nasłuchiwanie” lub naciśnij Ctrl+C, aby wrócić)\033[0m"
+        )
+
+        while True:
+            try:
+                ev = event_queue.get(timeout=0.25)
+            except queue.Empty:
+                if not getattr(wake_word, "is_running", True):
+                    break
+                continue
+
+            ev_type = getattr(ev, "type", None) or (ev.get("type") if isinstance(ev, dict) else "")
+            ev_data = getattr(ev, "data", None) if not isinstance(ev, dict) else ev
+            ev_data = ev_data or {}
+
+            if ev_type == "wake_word_detected":
+                print("\n\033[36m[WakeWord] Wybudzono („Hey Jarvis”) — słucham…\033[0m", flush=True)
+            elif ev_type == "transcribing":
+                print("\033[2m[WakeWord] Rozpoznawanie mowy…\033[0m", flush=True)
+            elif ev_type == "no_speech":
+                print("\033[2m[WakeWord] Nie usłyszano komendy — czekam dalej…\033[0m", flush=True)
+            elif ev_type == "auth_rejected":
+                cmd_data = ev_data.get("command") or {}
+                msg = cmd_data.get("message") or "Odrzucono komendę: brak autoryzacji głosowej."
+                print(f"\033[31m[VoiceControl] {msg}\033[0m\n")
+            elif ev_type == "error":
+                print(f"\033[31m[WakeWord] {ev_data.get('message') or 'Błąd nasłuchiwania.'}\033[0m\n")
+            elif ev_type == "command_executed":
+                cmd_raw = ev_data.get("command")
+                if isinstance(cmd_raw, dict):
+                    vc_res = VoiceCommandResult(
+                        matched=bool(cmd_raw.get("matched")),
+                        action=cmd_raw.get("action"),
+                        raw_text=str(cmd_raw.get("raw_text") or ev_data.get("text") or ""),
+                        normalized_text=str(cmd_raw.get("normalized_text") or ""),
+                        matched_phrase=cmd_raw.get("matched_phrase"),
+                        confidence=float(cmd_raw.get("confidence") or 0.0),
+                        authorized=bool(cmd_raw.get("authorized", True)),
+                        auth_score=cmd_raw.get("auth_score"),
+                        speaker_id=cmd_raw.get("speaker_id"),
+                        executed_on_server=bool(cmd_raw.get("executed_on_server", False)),
+                        message=str(cmd_raw.get("message") or ""),
+                    )
+                else:
+                    vc_res = cmd_raw
+                print(f"\033[2mRozpoznano:\033[0m {ev_data.get('text') or vc_res.raw_text}")
+                outcome, current_chat_id, last_thinking, last_user_prompt, retry_prompt = (
+                    _execute_cli_voice_command(
+                        runtime,
+                        agent,
+                        vc_res,
+                        current_chat_id,
+                        last_thinking,
+                        last_user_prompt,
+                        in_listen_mode=True,
+                    )
+                )
+                if outcome == "exit":
+                    return True, current_chat_id, last_thinking, last_user_prompt
+                if outcome == "stop_listen":
+                    return False, current_chat_id, last_thinking, last_user_prompt
+                if outcome == "retry" and retry_prompt:
+                    current_chat_id, last_thinking, last_user_prompt = _run_cli_chat_turn(
+                        runtime,
+                        agent,
+                        retry_prompt,
+                        current_chat_id,
+                        last_thinking,
+                        last_user_prompt,
+                        provider_lock=provider_lock,
+                        show_thinking_live=show_thinking_live,
+                        voice_events=event_queue,
+                    )
+            elif ev_type == "transcript_ready":
+                text = str(ev_data.get("text") or "").strip()
+                if not text:
+                    continue
+                print(f"\n\033[2mRozpoznano:\033[0m {text}")
+                current_chat_id, last_thinking, last_user_prompt = _run_cli_chat_turn(
+                    runtime,
+                    agent,
+                    text,
+                    current_chat_id,
+                    last_thinking,
+                    last_user_prompt,
+                    provider_lock=provider_lock,
+                    show_thinking_live=show_thinking_live,
+                    voice_events=event_queue,
+                )
+    except KeyboardInterrupt:
+        try:
+            runtime.tts.stop()
+        except Exception:
+            pass
+        print("\n\033[33m[WakeWord] Zatrzymano nasłuchiwanie.\033[0m\n")
+    finally:
+        wake_word.remove_listener(listener)
+        try:
+            wake_word.stop()
+        except Exception:
+            pass
+
+    return False, current_chat_id, last_thinking, last_user_prompt
+
+
+def run_cli(runtime: AppRuntime, *, auto_listen: bool = False) -> int:
     """Tryb CLI korzystający z tej samej pętli agenta co GUI."""
     Logger.VERBOSE = 1
     agent = runtime.agent_factory(runtime.settings)
@@ -985,6 +1598,7 @@ def run_cli(runtime: AppRuntime) -> int:
 
     show_thinking_live = False
     last_thinking = ""
+    last_user_prompt: str | None = None
     current_chat_id: str | None = None
     provider_lock = threading.Lock()
     watcher_stop = threading.Event()
@@ -1013,6 +1627,19 @@ def run_cli(runtime: AppRuntime) -> int:
         )
 
     try:
+        if auto_listen:
+            should_exit, current_chat_id, last_thinking, last_user_prompt = _run_cli_listen_loop(
+                runtime,
+                agent,
+                current_chat_id,
+                last_thinking,
+                last_user_prompt,
+                provider_lock=provider_lock,
+                show_thinking_live=show_thinking_live,
+            )
+            if should_exit:
+                return 0
+
         while True:
             prompt = _cli_prompt_text(bool(getattr(runtime, "provider_warning", None)))
             waiting_for_input.set()
@@ -1072,6 +1699,14 @@ def run_cli(runtime: AppRuntime) -> int:
                 if runtime.interaction_broker is not None:
                     runtime.interaction_broker.clear_session_allows()
                 last_thinking = _extract_last_thinking(messages)
+                last_user_prompt = next(
+                    (
+                        str(m.get("content") or "").strip()
+                        for m in reversed(messages)
+                        if m.get("role") == "user" and str(m.get("content") or "").strip()
+                    ),
+                    None,
+                )
                 print(
                     f"\033[32m[Jarvis] Wczytano rozmowę '{chat.get('title')}' "
                     f"({current_chat_id[:8]}, {len(messages)} wiadomości).\033[0m"
@@ -1092,11 +1727,32 @@ def run_cli(runtime: AppRuntime) -> int:
                 if runtime.interaction_broker is not None:
                     runtime.interaction_broker.clear_session_allows()
                 last_thinking = ""
+                last_user_prompt = None
                 print("\033[2m[Jarvis] Historia rozmowy wyczyszczona.\033[0m\n")
                 continue
             if cmd == "/export" or cmd.startswith("/export "):
                 parts = user_input.split(maxsplit=1)
                 _handle_cli_export(runtime, current_chat_id, parts[1] if len(parts) > 1 else "")
+                continue
+            if cmd in ("/help", "/pomoc", "/?") or cmd.startswith(("/help ", "/pomoc ")):
+                parts = user_input.split(maxsplit=1)
+                _render_cli_help(runtime, parts[1] if len(parts) > 1 else "")
+                continue
+            if cmd in ("/voice commands", "/voice help"):
+                _render_cli_voice_commands(runtime)
+                continue
+            if cmd in ("/listen", "/wakeword"):
+                should_exit, current_chat_id, last_thinking, last_user_prompt = _run_cli_listen_loop(
+                    runtime,
+                    agent,
+                    current_chat_id,
+                    last_thinking,
+                    last_user_prompt,
+                    provider_lock=provider_lock,
+                    show_thinking_live=show_thinking_live,
+                )
+                if should_exit:
+                    break
                 continue
             if cmd == "/voice":
                 if not runtime.audio_enabled:
@@ -1112,6 +1768,35 @@ def run_cli(runtime: AppRuntime) -> int:
                 except Exception as exc:
                     Logger.printError(f"STT: {exc}")
                     continue
+
+                get_audio = getattr(runtime.stt, "get_last_audio", None)
+                audio, sample_rate = get_audio() if callable(get_audio) else (None, 16_000)
+                vc = getattr(runtime, "voice_control", None) or VoiceControl()
+                vc_enabled = bool(runtime.settings.get("voice_control_enabled", True))
+                vc_res = vc.handle(
+                    user_input,
+                    audio=audio,
+                    sample_rate=sample_rate,
+                    enabled=vc_enabled,
+                )
+                if vc_res.matched:
+                    outcome, current_chat_id, last_thinking, last_user_prompt, retry_prompt = (
+                        _execute_cli_voice_command(
+                            runtime,
+                            agent,
+                            vc_res,
+                            current_chat_id,
+                            last_thinking,
+                            last_user_prompt,
+                            in_listen_mode=False,
+                        )
+                    )
+                    if outcome == "exit":
+                        break
+                    if outcome == "retry" and retry_prompt:
+                        user_input = retry_prompt
+                    else:
+                        continue
             if cmd.startswith("/devices"):
                 try:
                     import sounddevice as sd
@@ -1243,119 +1928,16 @@ def run_cli(runtime: AppRuntime) -> int:
                     print("\033[2m[System] Wyczyszczono klucz API sesji.\033[0m\n")
                 continue
 
-            ready, ready_msg = _ensure_cli_provider_ready(
-                runtime, agent, provider_lock=provider_lock
+            current_chat_id, last_thinking, last_user_prompt = _run_cli_chat_turn(
+                runtime,
+                agent,
+                user_input,
+                current_chat_id,
+                last_thinking,
+                last_user_prompt,
+                provider_lock=provider_lock,
+                show_thinking_live=show_thinking_live,
             )
-            if not ready:
-                print(f"\033[33m[System] {ready_msg}\033[0m")
-                print(
-                    "\033[2mDostępne w trybie offline: /setup, /models, /hardware, /apikey, /chats, /load <id>, /export, "
-                    "/tts, /devices, /logs, /reset, exit.\033[0m\n"
-                )
-                continue
-
-            if current_chat_id is None:
-                current_chat_id = str(runtime.chat_store.create()["id"])
-                _cleanup_cli_chats(runtime)
-                _bind_cli_chat(agent, runtime, current_chat_id)
-            runtime.chat_store.append(current_chat_id, "user", user_input)
-
-            thinking_parts: list[str] = []
-            reply_parts: list[str] = []
-            in_thinking = False
-            header_printed = False
-            interrupted = False
-
-            try:
-                for event in agent.stream(user_input):
-                    if event["type"] == "thinking":
-                        text = event["text"]
-                        thinking_parts.append(text)
-                        if show_thinking_live:
-                            if not in_thinking:
-                                print("\n\033[35m[Thinking]\033[0m ", end="", flush=True)
-                                in_thinking = True
-                            print(text, end="", flush=True)
-                        elif not in_thinking:
-                            print("\r\033[2mJarvis myśli...\033[0m", end="", flush=True)
-                            in_thinking = True
-
-                    elif event["type"] == "token":
-                        if in_thinking:
-                            if show_thinking_live:
-                                print("\n")
-                            else:
-                                print("\r" + " " * 30 + "\r", end="", flush=True)
-                            in_thinking = False
-                        if not header_printed:
-                            header_printed = True
-                        token_text = event["text"]
-                        reply_parts.append(token_text)
-                        print(token_text, end="", flush=True)
-
-                    elif event["type"] == "approval_required":
-                        _cli_approval(runtime, event)
-                    elif event["type"] == "user_input_required":
-                        _cli_question(runtime, event)
-                    elif event["type"] in ("approval_pending", "question_pending"):
-                        continue
-                    elif event["type"] == "warning":
-                        Logger.printWarning(event["message"])
-                    elif event["type"] == "stream_end":
-                        reason = event.get("reason") or "error"
-                        interrupted = reason not in ("complete", "length")
-                        if interrupted:
-                            print(
-                                "\n\033[33m[Jarvis] Odpowiedź przerwana "
-                                f"({reason}). Możesz kontynuować rozmowę.\033[0m"
-                            )
-                    elif event["type"] == "answer_reset":
-                        reply_parts.clear()
-                        thinking_parts.clear()
-                        header_printed = False
-                        in_thinking = False
-                        print("\n\033[33m[Retry]\033[0m Model opisał wywołanie narzędzia w treści — ponawiam z tool_calls.")
-                    elif event["type"] == "tool_start":
-                        print(f"\n\033[2m[tool] {_cli_tool_summary(event)}\033[0m")
-                    elif event["type"] == "tool_result":
-                        status = event.get("status", "ok")
-                        color = "\033[32m" if status == "ok" else "\033[31m"
-                        print(f"\033[2m[tool] {event.get('tool')}: {color}{status}\033[0m")
-                    elif event["type"] == "error":
-                        interrupted = True
-                        if in_thinking:
-                            print("\r" + " " * 30 + "\r", end="", flush=True)
-                            in_thinking = False
-                        print()
-                        Logger.printError(event["message"])
-            except KeyboardInterrupt:
-                interrupted = True
-                flow = getattr(agent, "flow", None)
-                broker = getattr(runtime, "interaction_broker", None)
-                if broker is not None and flow is not None and getattr(flow, "run_id", None):
-                    broker.cancel_run(flow.run_id)
-                print("\n\033[33m[Jarvis] Generowanie przerwane.\033[0m")
-
-            if in_thinking and not header_printed:
-                print("\r" + " " * 30 + "\r\033[2m(brak odpowiedzi)\033[0m", end="", flush=True)
-
-            last_thinking = "".join(thinking_parts).strip()
-            if last_thinking and not show_thinking_live:
-                print("\n\033[2m  (wpisz /think, aby zobaczyć proces myślenia)\033[0m\n")
-            else:
-                print("\n")
-
-            full_reply = "".join(reply_parts).strip()
-            stored_reply = "".join(reply_parts)
-            if last_thinking and "<think>" not in stored_reply:
-                stored_reply = f"<think>{''.join(thinking_parts)}</think>\n{stored_reply}"
-            if interrupted:
-                stored_reply = f"{stored_reply}\n<stopped/>".strip()
-            if stored_reply or interrupted:
-                runtime.chat_store.append(current_chat_id, "assistant", stored_reply)
-
-            if full_reply and not interrupted and runtime.audio_enabled and runtime.settings.get("tts_enabled"):
-                _cli_speak(runtime, full_reply)
     finally:
         watcher_stop.set()
 

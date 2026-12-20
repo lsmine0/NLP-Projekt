@@ -72,9 +72,12 @@ def test_main_build_tools_registers_all_tools() -> None:
     tools = app_main.build_tools()
     assert isinstance(tools, ToolHandle)
     # 18 tools bazowych + 2 obrazowe (#51) + ask_user + list_tools (#introspekcja) +
-    # search_files_by_concept (#97) + find_files + 10 peryferyjnych
-    assert len(tools.get_tools_list()) == 35
-    assert "list_tools" in {t["function"]["name"] for t in tools.get_tools_list()}
+    # find_files + 10 peryferyjnych
+    registered = {t["function"]["name"] for t in tools.get_tools_list()}
+    assert len(registered) == 34
+    assert "list_tools" in registered
+    assert "search_in_files" in registered
+    assert "search_files_by_concept" not in registered
 
 
 def test_build_provider_startup_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,8 +186,8 @@ def test_webgui_serves_locally_bundled_markdown_libraries() -> None:
     assert page.headers.get("cache-control") == "no-store"
     assert '/vendor/marked.min.js' in page.text
     assert '/vendor/purify.min.js' in page.text
-    assert '/vendor/mermaid.min.js' in page.text
-    for library in ("marked.min.js", "purify.min.js", "mermaid.min.js"):
+    assert '/vendor/pele.min.js' in page.text
+    for library in ("marked.min.js", "purify.min.js", "pele.min.js"):
         assert client.get(f"/vendor/{library}").status_code == 200
 
 

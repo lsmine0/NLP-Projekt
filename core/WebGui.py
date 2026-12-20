@@ -32,8 +32,16 @@ from core.RuntimeConfig import RuntimeConfig
 from core.Interactions import InteractionBroker
 from core.AuditLog import AuditLog
 from core.ToolPolicy import DEFAULT_RISK_POLICIES, RISK_LABELS, normalize_policy
+from handlers.MCPHandle import (
+    DEFAULT_MCP_STARTUP_TIMEOUT,
+    DEFAULT_MCP_TIMEOUT,
+    MCP_SERVER_FIELDS,
+    read_servers_raw,
+)
 from core.ModelProvider import get_model_names
-from dataclasses import dataclass, field
+from core.VoiceControl import VoiceCommandResult, VoiceControl
+from handlers.WakeWord import WakeWordDependencyError, WakeWordError
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
 
@@ -56,6 +64,7 @@ audio_enabled: bool = True
 sessions: dict[str, AgentBase] = {}
 interaction_broker: InteractionBroker = None  # type: ignore[assignment]
 audit_log: AuditLog = None  # type: ignore[assignment]
+voice_control: VoiceControl | None = None
 
 
 @dataclass
@@ -73,6 +82,12 @@ class ApiState:
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     setup_service: Any = None
+    voice_control: VoiceControl | None = None
+    wake_word: Any = None
+    voice_subscribers: set = field(default_factory=set)
+    voice_subscribers_lock: Any = field(default_factory=threading.Lock)
+    resume_wake_word_after_stt: bool = False
+    mcp_handle: Any = None
 
 
 def _runs(state) -> dict:
@@ -95,7 +110,12 @@ def _state(request=None):
                            agent_factory=agent_factory, audio_enabled=audio_enabled,
                            sessions=sessions, runtime=None,
                            interaction_broker=interaction_broker,
-                           audit_log=audit_log)
+                           audit_log=audit_log,
+                           voice_control=voice_control,
+                           wake_word=None,
+                           voice_subscribers=set(),
+                           voice_subscribers_lock=threading.Lock(),
+                           resume_wake_word_after_stt=False)
 
 
 
@@ -136,6 +156,10 @@ class SpeakRequest(BaseModel):
     text: str
 
 
+class VoiceCommandRequest(BaseModel):
+    text: str = ""
+
+
 class ApprovalDecisionRequest(BaseModel):
     decision: str
 
@@ -149,6 +173,52 @@ class QuestionAnswerRequest(BaseModel):
 class ToolPoliciesRequest(BaseModel):
     policies: dict[str, str] = Field(default_factory=dict)
     risk_policies: dict[str, str] = Field(default_factory=dict)
+
+
+class MCPServerRequest(BaseModel):
+    """Wpis serwera MCP w formatie `mcp_servers.json`.
+
+    Pola nie wysłane przez klienta zostają niezmienione (`model_fields_set`),
+    więc GUI może edytować tylko fragment konfiguracji.
+    """
+
+    model_config = {"extra": "ignore"}
+
+    name: str = Field(default="", max_length=64)
+    transport: str = Field(default="stdio", max_length=24)
+    command: str | None = Field(default=None, max_length=512)
+    args: list[str] | None = Field(default=None, max_length=64)
+    cwd: str | None = Field(default=None, max_length=512)
+    env: dict[str, str] | None = None
+    url: str | None = Field(default=None, max_length=512)
+    headers_env: dict[str, str] | None = None
+    enabled: bool | None = None
+    timeout_s: float | None = Field(default=None, gt=0, le=86400)
+    startup_timeout_s: float | None = Field(default=None, gt=0, le=86400)
+    risk: list[str] | None = Field(default=None, max_length=8)
+    tools: dict[str, Any] | list[str] | None = None
+
+    def as_entry(self) -> dict[str, Any]:
+        sent = self.model_dump(exclude_unset=True)
+        sent.pop("name", None)
+        entry: dict[str, Any] = {}
+        for key, value in sent.items():
+            if key in MCP_SERVER_FIELDS:
+                entry[key] = value
+        return entry
+
+
+class MCPToggleRequest(BaseModel):
+    enabled: bool
+
+
+class MCPActionRequest(BaseModel):
+    action: str = Field(pattern="^(connect|disconnect|reload)$")
+
+
+class MCPToolPolicyRequest(BaseModel):
+    bucket: str = Field(pattern="^(allow|deny|ask)$")
+    tool: str = Field(min_length=1, max_length=128)
 
 
 def error(message: str, status: int = 400, code: str | None = None) -> JSONResponse:
@@ -597,6 +667,38 @@ def put_settings(changes: dict, request: Request = None):
             return error("Polityka odczytu musi być allow, ask lub deny.")
         changes = dict(changes, outside_read_policy=policy)
 
+    if "wake_word_model" in changes:
+        if not isinstance(changes["wake_word_model"], str) or not changes["wake_word_model"].strip():
+            return error("Nazwa lub ścieżka modelu wake word nie może być pusta.")
+        changes = dict(changes, wake_word_model=changes["wake_word_model"].strip())
+
+    if "wake_word_threshold" in changes:
+        try:
+            threshold = float(changes["wake_word_threshold"])
+        except (TypeError, ValueError):
+            return error("Próg wake word musi być liczbą z zakresu 0.05..0.99.")
+        if isinstance(changes["wake_word_threshold"], bool) or not 0.05 <= threshold <= 0.99:
+            return error("Próg wake word musi być liczbą z zakresu 0.05..0.99.")
+        changes = dict(changes, wake_word_threshold=threshold)
+
+    if "stt_silence_timeout" in changes:
+        try:
+            silence_timeout = float(changes["stt_silence_timeout"])
+        except (TypeError, ValueError):
+            return error("Timeout ciszy STT musi być liczbą z zakresu 0.3..10.0 s.")
+        if isinstance(changes["stt_silence_timeout"], bool) or not 0.3 <= silence_timeout <= 10.0:
+            return error("Timeout ciszy STT musi być liczbą z zakresu 0.3..10.0 s.")
+        changes = dict(changes, stt_silence_timeout=silence_timeout)
+
+    if "stt_max_seconds" in changes:
+        try:
+            max_seconds = int(changes["stt_max_seconds"])
+        except (TypeError, ValueError):
+            return error("Maksymalny czas nagrania musi być liczbą całkowitą (5..300 s).")
+        if isinstance(changes["stt_max_seconds"], bool) or not 5 <= max_seconds <= 300:
+            return error("Maksymalny czas nagrania musi być liczbą całkowitą (5..300 s).")
+        changes = dict(changes, stt_max_seconds=max_seconds)
+
     candidate_provider = None
     provider = runtime.provider if runtime is not None else None
     if provider is not None and (endpoint_changed or model_changed):
@@ -693,6 +795,31 @@ def put_settings(changes: dict, request: Request = None):
             pass
         threading.Thread(target=warmup_model, args=(request,), daemon=True).start()
     run_cleanup(request)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None and any(
+        key in changes
+        for key in (
+            "wake_word_model",
+            "wake_word_threshold",
+            "stt_silence_timeout",
+            "stt_max_seconds",
+            "stt_input_device",
+        )
+    ):
+        _apply_wake_word_settings(state)
+    if "wake_word_enabled" in changes and state.audio_enabled and wake_word is not None:
+        if bool(changes["wake_word_enabled"]):
+            _apply_wake_word_settings(state)
+            try:
+                wake_word.start()
+            except WakeWordDependencyError as exc:
+                settings = settings_store.update({"wake_word_enabled": False})
+                return error(str(exc), 503, "wake_word_dependency_missing")
+            except WakeWordError as exc:
+                settings = settings_store.update({"wake_word_enabled": False})
+                return error(str(exc), 500, "wake_word_error")
+        else:
+            wake_word.stop()
     return public_settings(settings, request)
 
 
@@ -878,15 +1005,36 @@ def _capability_map(handler, method, label, names, preferred=None):
     return value if isinstance(value, dict) else {}
 
 
-def _reasoning_levels(handler) -> list:
-    """Poziomy rozumowania obsługiwane przez bieżący model (lista poziomów)."""
-    getter = getattr(handler, "GetThinking", None) if handler is not None else None
-    if not callable(getter):
+def _reasoning_levels(handler, model: str = "") -> list:
+    """Poziomy rozumowania obsługiwane przez bieżący model (lista poziomów).
+
+    `model` to hint (aktualnie wybrany model): GetThinking() jest powiazany
+    z handler.model i zwraca None, gdy provider nie ma jeszcze ustawionego
+    modelu (świeży start, przed warmupem/chatem). Wtedy probujemy bezpośrednio
+    przez get_info_cache(model), żeby pasek reasoning dostawał prawdziwą
+    drabinę poziomów zamiast pustej listy.
+    """
+    if handler is None:
         return []
-    try:
-        info = getter()
-    except Exception:
-        return []
+    getter = getattr(handler, "GetThinking", None)
+    info = None
+    if callable(getter):
+        try:
+            info = getter()
+        except Exception:
+            info = None
+    if not isinstance(info, dict) or not info:
+        probe = getattr(handler, "get_info_cache", None)
+        target = model or str(getattr(handler, "model", "") or "")
+        if callable(probe) and target:
+            try:
+                info = probe(target)
+            except Exception:
+                info = None
+        # get_info_cache oddaje pełne metadane modelu - poziomy rozumowania
+        # siedzą w zagnieżdżonym słowniku 'thinking' (tak samo jak w GetThinking).
+        if isinstance(info, dict) and "thinking" in info:
+            info = info.get("thinking")
     values: list[str] = []
     supported = False
     if isinstance(info, dict):
@@ -984,6 +1132,11 @@ def get_models(request: Request = None):
         for key in ('vision', 'thinking', 'tools'):
             if isinstance(entry.get(key), bool):
                 caps[key] = entry[key]
+        saved_levels = entry.get('reasoning_levels')
+        if isinstance(saved_levels, list):
+            clean_levels = [str(v).strip() for v in saved_levels if str(v).strip()]
+            if clean_levels:
+                caps['reasoning_levels'] = clean_levels
         if caps:
             capability_map[name] = caps
     if names:
@@ -1002,8 +1155,21 @@ def get_models(request: Request = None):
                 merged = {**capable_type, **entry}
                 if merged:
                     capability_map[name] = merged
-    # Zapis metadanych capability (vision/thinking/tools) do settings.json -
-    # GUI i ponowny start mogą je pokazywać bez re-probat.
+    # Poziomy rozumowania aktywnego modelu: na żywo z proby serwera, a gdy
+    # probe zawiedzie (śpiący model, timeout) - z metadanych zapisanych w
+    # settings.json. Dzięki temu /api/models nie oddaje pustej listy poziomów,
+    # którą frontend myliłby z pełną domyślną drabiną (mylne wartości paska).
+    live_levels = _reasoning_levels(handler, current)
+    if not live_levels and current:
+        saved_live = (stored.get(current) or {}).get('reasoning_levels')
+        if isinstance(saved_live, list):
+            live_levels = [str(v).strip() for v in saved_live if str(v).strip()]
+    if live_levels and current:
+        entry = dict(capability_map.get(current) or {})
+        entry['reasoning_levels'] = live_levels
+        capability_map[current] = entry
+    # Zapis metadanych capability (vision/thinking/tools/reasoning_levels) do
+    # settings.json - GUI i ponowny start mogą je pokazywać bez re-probat.
     try:
         stored = settings_store.get().get('model_capabilities') or {}
         if stored != capability_map:
@@ -1022,7 +1188,7 @@ def get_models(request: Request = None):
         'vision_by_model': vision_map,
         'thinking_by_model': thinking_map,
         'tools_by_model': tools_map,
-        'reasoning_levels': _reasoning_levels(handler),
+        'reasoning_levels': live_levels,
     }
 
 
@@ -1038,7 +1204,61 @@ def get_warmup_status(request: Request = None):
 def list_chats(request: Request = None):
     state = _state(request)
     store = state.store
-    return store.list()
+    summaries = store.list()
+    return _decorate_chat_summaries(summaries, state)
+
+
+def _decorate_chat_summaries(summaries: list[dict], state) -> list[dict]:
+    """Dodaje flagi `generating`/`pending` do podsumowań czatów (GUI multi-chat)."""
+
+    runs = _runs(state)
+    broker = state.interaction_broker
+    try:
+        pending = broker.pending_overview() if broker is not None else {}
+    except Exception:
+        pending = {}
+    decorated = []
+    for chat in summaries:
+        chat_id = chat.get("id")
+        entry = dict(chat)
+        entry["generating"] = bool(runs.get(chat_id))
+        interaction = pending.get(chat_id)
+        entry["pending"] = interaction["kind"] if interaction else None
+        decorated.append(entry)
+    return decorated
+
+
+@router.post("/api/chats/{chat_id}/read")
+def mark_chat_read(chat_id: str, request: Request = None):
+    """Oznacza czat jako przeczytany (kasuje nieprzeczytaną kropkę w GUI)."""
+
+    state = _state(request)
+    store = state.store
+    try:
+        chat = store.mark_read(chat_id)
+    except KeyError:
+        return error("Nie znaleziono czatu.", 404)
+    return {"ok": True, "read_at": chat.get("read_at", "")}
+
+
+@router.get("/api/chats/{chat_id}/pending")
+def get_pending_interactions(chat_id: str, request: Request = None):
+    """Zgoda/pytania, które wciąż czekają na decyzję w tym czacie.
+
+    GUI używa tego przy otwieraniu czatu generującego w tle, żeby modal zgody
+    wrócił nawet wtedy, gdy użytkownik przełączył się na inny czat.
+    """
+
+    state = _state(request)
+    store = state.store
+    broker = state.interaction_broker
+    try:
+        store.get(chat_id)
+    except KeyError:
+        return error("Nie znaleziono czatu.", 404)
+    if broker is None:
+        return {"pending": []}
+    return {"pending": broker.pending_events_for_chat(chat_id)}
 
 
 @router.get("/api/chats/{chat_id}")
@@ -1227,6 +1447,15 @@ def chat(request: ChatRequest, http_request: Request = None):
             "vision_unsupported",
         )
 
+    if append_user:
+        # Zapis wiadomości usera OD RAZU, a nie w leniwym generatorze strumienia
+        # (events()): klient, który rozłączy się lub przeładuje stronę zanim
+        # strumień zacznie się czytać, nie może tracić wiadomości z historii.
+        try:
+            store.append(chat_id, "user", message, attachments=[a.id for a in bound])
+        except KeyError:
+            return error("Nie znaleziono czatu.", 404)
+
     run_id = uuid.uuid4().hex
     flow = getattr(agent, "flow", None)
     if flow is not None:
@@ -1248,6 +1477,10 @@ def chat(request: ChatRequest, http_request: Request = None):
         }
         if event.get("code"):
             fields["code"] = event["code"]
+        if event.get("result") is not None:
+            # #3: fragment wyjścia narzędzia - GUI pokazuje go w podglądzie
+            # pigułki (także po przeładowaniu historii z metadanych wiadomości).
+            fields["result"] = str(event["result"])[:8000]
         if event.get("attachments"):
             # #70: obrazy utworzone przez narzędzie - tylko ID i metadane do wyświetlenia
             # (GUI pobiera je z /api/chats/{chat_id}/attachments/{id}), bez ścieżek.
@@ -1294,11 +1527,23 @@ def chat(request: ChatRequest, http_request: Request = None):
         if initial_ctx:
             yield json.dumps(initial_ctx, ensure_ascii=False) + "\n"
 
-        if append_user:
-            store.append(chat_id, "user", message, attachments=[a.id for a in bound])
         reply: list[str] = []
         thinking: list[str] = []
-        tools: list[dict] = []
+        # #3: chronologiczne bloki - GUI renderuje myślenie/odpowiedź/narzędzia
+        # w kolejności, w jakiej zdarzenia płyną ze strumienia.
+        segments: list[dict] = []
+
+        def _segment(kind: str) -> dict:
+            if segments and segments[-1]["kind"] == kind:
+                return segments[-1]
+            segment: dict = {"kind": kind}
+            if kind == "tools":
+                segment["tools"] = []
+            else:
+                segment["text"] = ""
+            segments.append(segment)
+            return segment
+
         completed = False
         hard_timeout = False
         end_reason = None
@@ -1371,15 +1616,18 @@ def chat(request: ChatRequest, http_request: Request = None):
                 last_event_at = time.monotonic()
                 if event["type"] == "thinking":
                     thinking.append(event["text"])
+                    _segment("thinking")["text"] += event["text"]
                 elif event["type"] == "token":
                     reply.append(event["text"])
+                    _segment("answer")["text"] += event["text"]
                 elif event["type"] == "answer_reset":
                     # The model described a tool call as text; discard that draft
                     # before the corrective tool_calls response.
                     reply.clear()
                     thinking.clear()
+                    segments[:] = [s for s in segments if s["kind"] == "tools"]
                 elif event["type"] in ("tool_start", "tool_result"):
-                    tool_metadata(event["type"], event, tools)
+                    tool_metadata(event["type"], event, _segment("tools")["tools"])
                 elif event["type"] == "stream_end":
                     end_reason = event.get("reason") or "error"
                     interrupted = end_reason not in ("complete", "length")
@@ -1440,17 +1688,28 @@ def chat(request: ChatRequest, http_request: Request = None):
             # już po tym, jak retry usunął przerwaną odpowiedź.
             current_run = runs.get(chat_id) == run_token
             try:
-                if current_run and (reply or thinking or tools or not completed):
+                flat_tools = [
+                    item
+                    for segment in segments
+                    if segment["kind"] == "tools"
+                    for item in segment["tools"]
+                ]
+                for item in flat_tools:
+                    if item.get("status") == "running":
+                        item["status"] = "error"
+                if current_run and (reply or thinking or flat_tools or not completed):
                     text = "".join(reply)
-                    if thinking and "<think>" not in text:
-                        text = f"<think>{''.join(thinking)}</think>\n{text}"
+                    if thinking and "< think>" not in text:
+                        text = f"< think>{''.join(thinking)}< /think>\n{text}"
                     if not completed or interrupted:
                         text = f"{text}\n<stopped/>".strip()
-                    stored_tools = [
-                        {**item, "status": "error" if item.get("status") == "running" else item.get("status")}
-                        for item in tools
-                    ]
-                    store.append(chat_id, "assistant", text, tools=stored_tools)
+                    store.append(
+                        chat_id,
+                        "assistant",
+                        text,
+                        tools=[dict(item) for item in flat_tools],
+                        blocks=[dict(segment) for segment in segments],
+                    )
             except KeyError:
                 pass
             if current_run:
@@ -1516,6 +1775,226 @@ def list_tools(request: Request = None):
         "outside_read_locked": bool(os.environ.get("NLP_OUTSIDE_READ_POLICY")),
         "approval_timeout": getattr(config, "approval_timeout", 300),
     }
+
+
+def _runtime_mcp_handle(request: Request = None):
+    """Zwraca uchwyt MCP (istniejący nawet wtedy, gdy pliku jeszcze nie ma)."""
+
+    state = _state(request)
+    handle = getattr(state, "mcp_handle", None)
+    if handle is not None:
+        return handle
+    runtime = state.runtime
+    handle = getattr(runtime, "mcp_handle", None) if runtime is not None else None
+    if handle is None and runtime is not None:
+        clients = getattr(runtime, "mcp_clients", None) or []
+        handle = clients[0] if clients else None
+    return handle
+
+
+def _mcp_unavailable():
+    return error(
+        "Obsługa MCP nie jest dostępna w tym procese (brak pakietu `mcp`, "
+        "NLP_NO_MCP=1 lub --no-mcp). Zależności: pip install -r requirements-mcp.txt.",
+        503,
+        "mcp_unavailable",
+    )
+
+
+@router.get("/api/mcp/servers")
+def list_mcp_servers(request: Request = None):
+    """Lista serwerów MCP z pliku, stan połączenia i metainformacje konfiguracyjne."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        return {
+            "servers": handle.config_status(),
+            "file_error": handle.file_error(),
+            "config": handle.config_summary(),
+            "risk_labels": list(RISK_LABELS),
+            "defaults": {
+                "timeout_s": DEFAULT_MCP_TIMEOUT,
+                "startup_timeout_s": DEFAULT_MCP_STARTUP_TIMEOUT,
+            },
+        }
+    except Exception as exc:
+        Logger.printWarning(f"Nie udało się wczytać konfiguracji MCP: {exc}")
+        return error(str(exc), 500, "mcp_config_error")
+
+
+@router.get("/api/mcp/servers/{server_name}")
+def get_mcp_server(server_name: str, request: Request = None):
+    """Wpis jednego serwera w postaci edytowalnej (wartości secretów puste)."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        entry = handle.read_entry(server_name)
+    except Exception as exc:
+        status = 404 if "Nie znaleziono" in str(exc) else 400
+        return error(str(exc), status, "mcp_config_error")
+    return {"server": {"name": server_name, **entry}}
+
+
+@router.post("/api/mcp/servers")
+def create_mcp_server(body: MCPServerRequest, request: Request = None):
+    """Dodaje nowy wpis serwera MCP i natychmiast próbuje się z nim połączyć."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    name = body.name.strip()
+    if not name:
+        return error("Każdy serwer MCP musi mieć niepustą nazwę.", 400, "mcp_config_error")
+    try:
+        created = name not in read_servers_raw(handle.config_path)
+        entry = handle.upsert_server(name, body.as_entry())
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+    return {
+        "ok": True,
+        "created": created,
+        "server": {"name": name, **entry},
+        "servers": handle.config_status(),
+    }
+
+
+@router.put("/api/mcp/servers/{server_name}")
+def update_mcp_server(
+    server_name: str, body: MCPServerRequest, request: Request = None
+):
+    """Nadpisuje konfigurację jednego serwera MCP i reconnect po zapisie."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    name = (body.name or "").strip() or server_name
+    try:
+        entry = handle.upsert_server(name, body.as_entry())
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+    return {
+        "ok": True,
+        "server": {"name": name, **entry},
+        "servers": handle.config_status(),
+    }
+
+
+@router.delete("/api/mcp/servers/{server_name}")
+def delete_mcp_server(server_name: str, request: Request = None):
+    """Usuwa wpis z pliku, rozłącza transport i usuwa jego narzędzia z rejestru."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        removed = handle.remove_server(server_name)
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+    if not removed:
+        return error(f"Nie znaleziono serwer MCP '{server_name}'.", 404)
+    return {"ok": True, "servers": handle.config_status()}
+
+
+@router.post("/api/mcp/servers/{server_name}/enabled")
+def set_mcp_server_enabled(
+    server_name: str, body: MCPToggleRequest, request: Request = None
+):
+    """Włącza/wyłącza serwer (zapis w pliku) i natychmiast (od)łącza transport."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        handle.set_enabled(server_name, bool(body.enabled))
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+    return {
+        "ok": True,
+        "enabled": bool(body.enabled),
+        "servers": handle.config_status(),
+    }
+
+
+@router.post("/api/mcp/servers/{server_name}/action")
+def mcp_server_action(
+    server_name: str, body: MCPActionRequest, request: Request = None
+):
+    """Ręczny connect/disconnect/reload jednego lub wszystkich serwerów MCP."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        if body.action == "reload":
+            result = handle.reload()
+            return {"ok": True, **result, "servers": handle.config_status()}
+        entry = handle._entry_for(server_name)
+        wanted = True if body.action == "connect" else False
+        handle._apply_server(server_name, dict(entry, enabled=wanted))
+        return {"ok": True, "action": body.action, "servers": handle.config_status()}
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+
+
+@router.post("/api/mcp/servers/{server_name}/tools/policy")
+def set_mcp_tool_policy(
+    server_name: str, body: MCPToolPolicyRequest, request: Request = None
+):
+    """Zmienia bucket allow/deny/ask dla jednego zdalnego narzędzia MCP."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        handle.set_tool_policy(
+            server_name,
+            body.tool,
+            allow=body.bucket == "allow",
+            deny=body.bucket == "deny",
+            ask=body.bucket == "ask",
+        )
+    except Exception as exc:
+        return error(str(exc), 400, "mcp_config_error")
+    return {"ok": True, "servers": handle.config_status()}
+
+
+@router.post("/api/mcp/reload")
+def reload_mcp_servers(request: Request = None):
+    """Ponownie wczytuje plik `mcp_servers.json` i rekonfiguruje wszystkie serwery."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    try:
+        result = handle.reload()
+    except Exception as exc:
+        return error(str(exc), 500, "mcp_config_error")
+    return {"ok": True, **result, "servers": handle.config_status()}
+
+
+@router.get("/api/mcp/servers/{server_name}/tools")
+def list_mcp_server_tools(server_name: str, request: Request = None):
+    """Zdalne nazwy narzędzi z ostatniego listowania (dla UI allow/deny/ask)."""
+
+    handle = _runtime_mcp_handle(request)
+    if handle is None:
+        return _mcp_unavailable()
+    lock = getattr(handle, "_lock", None)
+    if lock is not None:
+        with lock:
+            remote = list(handle._remote_tools.get(server_name, []))
+            registered = list(handle._tools_by_server.get(server_name, []))
+    else:
+        remote = list(getattr(handle, "_remote_tools", {}).get(server_name, []))
+        registered = list(getattr(handle, "_tools_by_server", {}).get(server_name, []))
+    if not remote and not registered:
+        if server_name not in read_servers_raw(getattr(handle, "config_path", None)):
+            return error(f"Nie znaleziono serwer MCP '{server_name}'.", 404)
+    return {"server": server_name, "tools": remote or registered}
 
 
 @router.put("/api/tools/policies")
@@ -1666,18 +2145,148 @@ def save_mermaid_repair(
     return {"ok": True}
 
 
-# Endpointy głosu (STT / TTS)
+def _broadcast_voice_event(state, payload: dict[str, Any]) -> None:
+    lock = getattr(state, "voice_subscribers_lock", None)
+    subs = getattr(state, "voice_subscribers", None)
+    if subs is None:
+        return
+    if lock is not None:
+        with lock:
+            targets = list(subs)
+    else:
+        targets = list(subs)
+    for loop, sub_queue in targets:
+        try:
+            loop.call_soon_threadsafe(sub_queue.put_nowait, payload)
+        except Exception:
+            pass
+
+
+def _attach_wake_word(state) -> None:
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is None or getattr(wake_word, "_webgui_attached", False):
+        return
+
+    def on_event(event) -> None:
+        _broadcast_voice_event(state, event.to_dict())
+
+    def on_server_command(cmd: VoiceCommandResult) -> VoiceCommandResult:
+        res = _execute_server_voice_command(state, cmd)
+        if res.matched and res.authorized and res.action == "stop_listening":
+            settings_store = getattr(state, "settings_store", None)
+            if settings_store is not None:
+                try:
+                    settings_store.update({"wake_word_enabled": False})
+                except Exception:
+                    pass
+        return res
+
+    wake_word.add_listener(on_event)
+    wake_word._on_server_command = on_server_command
+    wake_word._webgui_attached = True
+
+
+def _apply_wake_word_settings(state) -> None:
+    wake_word = getattr(state, "wake_word", None)
+    settings_store = getattr(state, "settings_store", None)
+    if wake_word is None or settings_store is None:
+        return
+    cfg = settings_store.get()
+    wake_word.configure(
+        model=str(cfg.get("wake_word_model") or "hey_jarvis"),
+        threshold=float(cfg.get("wake_word_threshold") or 0.25),
+        silence_timeout=float(cfg.get("stt_silence_timeout") or 1.5),
+        max_record_seconds=float(cfg.get("stt_max_seconds") or 60),
+        input_device=cfg.get("stt_input_device"),
+    )
+
+
+def _wake_word_status_payload(state) -> dict[str, Any]:
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is None:
+        return {
+            "available": False,
+            "running": False,
+            "state": "idle",
+            "model": "hey_jarvis",
+            "threshold": 0.25,
+            "audio_enabled": state.audio_enabled,
+            "error": None if state.audio_enabled else "Obsługa audio jest wyłączona.",
+        }
+    status = dict(wake_word.status())
+    status["audio_enabled"] = state.audio_enabled
+    return status
+
+
+# Endpointy głosu (STT / TTS / WakeWord)
 @router.post("/api/stt/start")
 def stt_start(request: Request = None):
     state = _state(request)
     stt = state.stt
     if not state.audio_enabled:
         return error('Obsługa audio jest wyłączona.', 503)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None and getattr(wake_word, "is_running", False):
+        wake_word.stop()
+        state.resume_wake_word_after_stt = True
     try:
         stt.start()
         return {"ok": True}
     except Exception as exc:
+        if getattr(state, "resume_wake_word_after_stt", False) and wake_word is not None:
+            state.resume_wake_word_after_stt = False
+            try:
+                wake_word.start()
+            except Exception:
+                pass
         return error(str(exc), 500)
+
+
+def _voice_control(state) -> VoiceControl:
+    vc = getattr(state, "voice_control", None)
+    return vc if vc is not None else VoiceControl()
+
+
+def _voice_control_enabled(state) -> bool:
+    settings_store = getattr(state, "settings_store", None)
+    if settings_store is None:
+        return True
+    try:
+        return bool(settings_store.get().get("voice_control_enabled", True))
+    except Exception:
+        return True
+
+
+def _execute_server_voice_command(state, result: VoiceCommandResult) -> VoiceCommandResult:
+    if not result.matched or not result.authorized:
+        return result
+    if result.action == "stop_tts":
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Zatrzymano odtwarzanie głosu.",
+        )
+    if result.action == "tts_on":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": True})
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Włączono czytanie odpowiedzi na głos.",
+        )
+    if result.action == "tts_off":
+        if getattr(state, "settings_store", None) is not None:
+            state.settings_store.update({"tts_enabled": False})
+        if state.audio_enabled and getattr(state, "tts", None) is not None:
+            state.tts.stop()
+        return replace(
+            result,
+            executed_on_server=True,
+            message="Wyłączono czytanie odpowiedzi na głos.",
+        )
+    return result
 
 
 @router.post("/api/stt/stop")
@@ -1686,10 +2295,175 @@ def stt_stop(request: Request = None):
     stt = state.stt
     if not state.audio_enabled:
         return error('Obsługa audio jest wyłączona.', 503)
+    wake_word = getattr(state, "wake_word", None)
+    should_resume = bool(getattr(state, "resume_wake_word_after_stt", False))
+    state.resume_wake_word_after_stt = False
     try:
-        return {"text": stt.stop()}
+        text = stt.stop()
+    except Exception as exc:
+        if should_resume and wake_word is not None:
+            try:
+                wake_word.start()
+            except Exception:
+                pass
+        return error(str(exc), 500)
+
+    audio, sample_rate = (
+        stt.get_last_audio()
+        if callable(getattr(stt, "get_last_audio", None))
+        else (None, 16_000)
+    )
+    cmd = _voice_control(state).handle(
+        text,
+        audio=audio,
+        sample_rate=sample_rate,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
     except Exception as exc:
         return error(str(exc), 500)
+    finally:
+        if should_resume and wake_word is not None and not (cmd.matched and cmd.action == "stop_listening"):
+            try:
+                wake_word.start()
+            except Exception:
+                pass
+
+    if cmd.matched:
+        Logger.printInfo(f"[STT] Rozpoznano: {text!r} -> komenda '{cmd.action}' (authorized={cmd.authorized})")
+    else:
+        Logger.printInfo(f"[STT] Rozpoznano: {text!r}")
+
+    return {
+        "text": text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.post("/api/voice/command")
+def voice_command(req: VoiceCommandRequest, request: Request = None):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+    cmd = _voice_control(state).handle(
+        req.text,
+        enabled=_voice_control_enabled(state),
+    )
+    try:
+        cmd = _execute_server_voice_command(state, cmd)
+    except Exception as exc:
+        return error(str(exc), 500)
+    return {
+        "text": req.text,
+        "command": cmd.to_dict() if cmd.matched else None,
+    }
+
+
+@router.get("/api/voice/commands")
+def list_voice_commands(request: Request = None):
+    state = _state(request)
+    return {
+        "enabled": _voice_control_enabled(state),
+        "audio_enabled": state.audio_enabled,
+        "commands": _voice_control(state).list_commands(),
+    }
+
+
+@router.get("/api/voice/wakeword/status")
+def wakeword_status(request: Request = None):
+    state = _state(request)
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/start")
+def wakeword_start(request: Request = None):
+    state = _state(request)
+    wake_word = getattr(state, "wake_word", None)
+    if not state.audio_enabled or wake_word is None:
+        return error("Obsługa audio/wake word jest wyłączona.", 503)
+    _attach_wake_word(state)
+    _apply_wake_word_settings(state)
+    try:
+        wake_word.start()
+    except WakeWordDependencyError as exc:
+        return error(str(exc), 503, "wake_word_dependency_missing")
+    except WakeWordError as exc:
+        return error(str(exc), 500, "wake_word_error")
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/stop")
+def wakeword_stop(request: Request = None):
+    state = _state(request)
+    wake_word = getattr(state, "wake_word", None)
+    if wake_word is not None:
+        wake_word.stop()
+    return _wake_word_status_payload(state)
+
+
+@router.post("/api/voice/wakeword/trigger")
+def wakeword_trigger(request: Request = None):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+    wake_word = getattr(state, "wake_word", None)
+    triggered = False
+    if wake_word is not None and callable(getattr(wake_word, "trigger_recording", None)):
+        triggered = bool(wake_word.trigger_recording(no_speech_timeout=10.0))
+    return {"triggered": triggered, **_wake_word_status_payload(state)}
+
+
+@router.get("/api/voice/events")
+async def voice_events(request: Request):
+    state = _state(request)
+    if not state.audio_enabled:
+        return error("Obsługa audio jest wyłączona.", 503)
+
+    loop = asyncio.get_running_loop()
+    sub_queue: asyncio.Queue = asyncio.Queue()
+    entry = (loop, sub_queue)
+    lock = getattr(state, "voice_subscribers_lock", None)
+    subs = getattr(state, "voice_subscribers", None)
+    if subs is not None:
+        if lock is not None:
+            with lock:
+                subs.add(entry)
+        else:
+            subs.add(entry)
+
+    async def stream():
+        try:
+            initial = {"type": "status", **_wake_word_status_payload(state)}
+            yield f"data: {json.dumps(initial, ensure_ascii=False)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(sub_queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if event is None:
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            if subs is not None:
+                if lock is not None:
+                    with lock:
+                        subs.discard(entry)
+                else:
+                    subs.discard(entry)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/api/tts/speak")
@@ -1772,14 +2546,62 @@ def create_app(*, runtime=None, runtime_factory=None):
                 interaction_broker=(getattr(current, 'interaction_broker', None)
                                     or InteractionBroker()),
                 audit_log=(getattr(current, 'audit_log', None) or AuditLog(None)),
+                voice_control=(getattr(current, 'voice_control', None) or VoiceControl()),
+                wake_word=getattr(current, 'wake_word', None),
+                mcp_handle=(getattr(current, 'mcp_handle', None)
+                            or (current.mcp_clients[0] if getattr(current, 'mcp_clients', None) else None)),
             )
             application.state.api = state
+            _attach_wake_word(state)
+            shutting_down = threading.Event()
+            if state.audio_enabled and state.wake_word is not None:
+                should_auto_start = bool(
+                    current.settings_store.get().get("wake_word_enabled", False)
+                    or getattr(current, "auto_start_wake_word", False)
+                )
+                if should_auto_start:
+                    _apply_wake_word_settings(state)
+
+                    def _bg_start_wake_word() -> None:
+                        if shutting_down.is_set():
+                            return
+                        try:
+                            state.wake_word.start()
+                            if shutting_down.is_set():
+                                state.wake_word.stop()
+                        except WakeWordError as exc:
+                            Logger.printWarning(f"[WakeWord] Autostart nieudany: {exc}")
+
+                    threading.Thread(
+                        target=_bg_start_wake_word,
+                        name="wake-word-autostart",
+                        daemon=True,
+                    ).start()
             # Cleanup uses this app's state, not the compatibility globals.
             run_cleanup(SimpleNamespace(app=application))
             yield
         finally:
+            shutting_down.set()
             if hasattr(application.state, 'api'):
                 api_state = application.state.api
+                if getattr(api_state, 'wake_word', None) is not None:
+                    try:
+                        api_state.wake_word.stop()
+                    except Exception:
+                        pass
+                lock = getattr(api_state, 'voice_subscribers_lock', None)
+                subs = getattr(api_state, 'voice_subscribers', None)
+                if subs is not None:
+                    if lock is not None:
+                        with lock:
+                            targets = list(subs)
+                    else:
+                        targets = list(subs)
+                    for loop, sub_queue in targets:
+                        try:
+                            loop.call_soon_threadsafe(sub_queue.put_nowait, None)
+                        except Exception:
+                            pass
                 api_state.sessions.clear()
                 if getattr(api_state, 'setup_service', None) is not None and getattr(current, 'setup_service', None) is None:
                     try:
@@ -1879,6 +2701,13 @@ def start_gui(
     server = uvicorn.Server(uvicorn.Config(application, host=host, port=port))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if getattr(server, "started", False) or _is_endpoint_reachable(f"http://{host}:{port}"):
+            break
+        if not thread.is_alive():
+            break
+        time.sleep(0.05)
     try:
         desktop_api = _DesktopGuiApi()
         window = webview.create_window(

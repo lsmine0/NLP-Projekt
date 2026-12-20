@@ -8,7 +8,12 @@
     <link rel="stylesheet" type="text/css" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css" onerror="document.documentElement.classList.add('icons-offline')">
     <script src="/vendor/marked.min.js"></script>
     <script src="/vendor/purify.min.js"></script>
-    <script src="/vendor/mermaid.min.js"></script>
+    <script type="module">
+        import * as pele from "/vendor/pele.min.js";
+        window.pele = pele;
+        window.__peleLoaded = true;
+        document.dispatchEvent(new Event("pele-ready"));
+    </script>
     <style>
         :root {
             color-scheme: light;
@@ -127,6 +132,7 @@
         html.icons-offline .ph-check::before { content: "✓"; }
         html.icons-offline .ph-x::before { content: "✕"; }
         html.icons-offline .ph-circle-notch::before { content: "◌"; }
+        html.icons-offline .ph-ear::before { content: "👂"; }
 
         aside {
             display: flex;
@@ -265,12 +271,13 @@
         .export-dropdown[hidden] { display: none; }
 
         .top-right-float {
-            position: fixed; top: 72px; right: 22px; z-index: 40;
+            position: fixed; top: calc(72px + var(--setup-banner-h, 0px)); right: 22px; z-index: 40;
             display: flex; gap: 8px; align-items: center;
+            transition: top 0.15s ease;
         }
         .top-right-float[hidden] { display: none; }
         .ctx-meter {
-            position: fixed; top: 72px; right: 22px; z-index: 40;
+            position: fixed; top: calc(72px + var(--setup-banner-h, 0px)); right: 22px; z-index: 40;
             display: inline-flex; align-items: center; gap: 8px;
             padding: 7px 12px; border-radius: 9px;
             border: 1px solid var(--border-color);
@@ -798,18 +805,28 @@
 
         #composer-footer {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            row-gap: 6px;
+            column-gap: 10px;
             padding: 0 2px;
-            min-height: 26px;
+            min-height: 30px;
             font-size: 12px;
         }
-        .footer-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+        .footer-right {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            gap: 8px;
+            flex: 0 1 auto;
+            max-width: 100%;
+        }
         .composer-reasoning {
-            display: flex; align-items: center; gap: 9px;
+            display: flex; align-items: center; gap: 8px;
             flex: 0 0 auto;
-            padding-left: 10px; border-left: 1px solid var(--border-color);
+            padding-left: 8px; border-left: 1px solid var(--border-color);
         }
         .composer-reasoning[hidden] { display: none; }
         .composer-reasoning .reasoning-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
@@ -909,29 +926,34 @@
         .footer-left {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 8px;
+            flex: 1 1 200px;
             min-width: 0;
+            max-width: 100%;
         }
         .connection {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            padding: 3px 8px;
+            padding: 2px 8px;
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: 7px;
             color: var(--text-muted);
             white-space: nowrap;
+            min-width: 0;
+            max-width: 100%;
         }
-        .picker.quick { flex: 0 1 auto; min-width: 150px; max-width: 320px; }
-        .picker.quick .picker-btn { background: transparent; border: 0; box-shadow: none; color: inherit; height: 30px; font-size: 12.5px; font-weight: 500; padding: 0 6px 0 2px; border-radius: 7px; }
+        .picker.quick { flex: 0 1 240px; min-width: 120px; max-width: 260px; }
+        .picker.quick .picker-btn { background: transparent; border: 0; box-shadow: none; color: inherit; height: 28px; font-size: 12.5px; font-weight: 500; padding: 0 6px 0 2px; border-radius: 7px; }
         .picker.quick .picker-btn:hover:not(:disabled) { background: var(--bg-hover); }
-        .picker.quick .picker-list { right: 0; left: auto; top: auto; bottom: calc(100% + 4px); min-width: 250px; max-height: 280px; }
+        .picker.quick .picker-list { left: 0; right: auto; top: auto; bottom: calc(100% + 4px); min-width: 250px; max-height: 280px; }
         .picker.quick .picker-caret { font-size: 13px; }
         .picker.quick .picker-icons { font-size: 11px; }
         .status-dot {
             width: 8px;
             height: 8px;
+            flex: 0 0 8px;
             border-radius: 50%;
             background: var(--text-muted);
         }
@@ -941,24 +963,41 @@
         .connection.fail { color: var(--danger); }
         #mic-status {
             color: var(--danger);
+            font-size: 12px;
+            padding: 0 2px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        #stop-voice {
+        #mic-status:empty { display: none; }
+        #stop-voice, #wake-word-toggle {
             display: inline-flex;
             align-items: center;
             gap: 6px;
+            height: 28px;
             padding: 4px 10px;
             color: var(--text-secondary);
             background: var(--bg-surface);
             border: 1px solid var(--border-color);
             border-radius: 7px;
             font-size: 12px;
+            white-space: nowrap;
+            flex: 0 0 auto;
         }
         #stop-voice:hover { background: var(--bg-hover); color: var(--danger); }
+        #wake-word-toggle:hover:not(:disabled) { background: var(--bg-hover); color: var(--accent-text); }
+        #wake-word-toggle.active {
+            color: var(--accent-text);
+            background: var(--accent-soft);
+            border-color: var(--accent);
+        }
+        #wake-word-toggle.recording {
+            color: #fff;
+            background: var(--danger);
+            border-color: var(--danger);
+        }
 
-        #settings {
+        #settings, #mcp-panel, #tools-panel {
             display: none;
             width: min(700px, calc(100% - 40px));
             align-self: center;
@@ -970,12 +1009,15 @@
             box-shadow: var(--shadow-sm);
             overflow-y: auto;
         }
-        #settings h2 { margin: 0 0 6px; font-size: 17px; }
-        #settings h3 { margin: 22px 0 8px; font-size: 13px; color: var(--text-secondary); }
-        #settings p { color: var(--text-muted); margin-top: 0; }
-        #settings .field { display: block; margin: 10px 0; }
-        #settings .field > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
-        #settings input[type="text"], #settings input[type="password"], #settings input[type="number"], #settings select {
+        #settings h2, #mcp-panel h2, #tools-panel h2 { margin: 0 0 6px; font-size: 17px; }
+        #settings h3, #mcp-panel h3, #tools-panel h3 { margin: 22px 0 8px; font-size: 13px; color: var(--text-secondary); }
+        #settings p, #mcp-panel p, #tools-panel p { color: var(--text-muted); margin-top: 0; }
+        #settings .field, #mcp-panel .field, #tools-panel .field { display: block; margin: 10px 0; }
+        #settings .field > span, #mcp-panel .field > span, #tools-panel .field > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
+        #settings input[type="text"], #mcp-panel input[type="text"], #tools-panel input[type="text"],
+        #settings input[type="password"], #mcp-panel input[type="password"], #tools-panel input[type="password"],
+        #settings input[type="number"], #mcp-panel input[type="number"], #tools-panel input[type="number"],
+        #settings select, #mcp-panel select, #tools-panel select {
             width: 100%;
             padding: 8px 10px;
             background: var(--bg-main);
@@ -983,7 +1025,7 @@
             border: 1px solid var(--border-color);
             border-radius: 7px;
         }
-        #settings textarea {
+        #settings textarea, #mcp-panel textarea, #tools-panel textarea {
             width: 100%;
             min-height: 150px;
             padding: 8px 10px;
@@ -994,8 +1036,8 @@
             resize: vertical;
             font: inherit;
         }
-        #settings .inline { display: flex; gap: 8px; align-items: center; }
-        #settings .inline > input { flex: 1 1 auto; min-width: 0; width: auto; }
+        #settings .inline, #mcp-panel .inline, #tools-panel .inline { display: flex; gap: 8px; align-items: center; }
+        #settings .inline > input, #mcp-panel .inline > input, #tools-panel .inline > input { flex: 1 1 auto; min-width: 0; width: auto; }
         .model-picker-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .picker { position: relative; flex: 1 1 auto; min-width: 0; }
         .picker-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; max-width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--bg-main); color: var(--text-primary); font-size: 13px; font-weight: 600; letter-spacing: 0.2px; cursor: pointer; text-align: left; transition: border-color 0.12s ease, background 0.12s ease; }
@@ -1018,7 +1060,7 @@
         .model-custom-row { margin-top: 8px; }
         .model-custom-row #ollama-model { flex: 1 1 auto; width: 100%; min-width: 0; height: 40px; padding: 0 8px; }
         #model-picker-help { font-size: 12px; color: var(--text-secondary); margin-top: 6px; display: block; }
-        #settings .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
+        #settings .check, #mcp-panel .check, #tools-panel .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
         .secondary, .primary {
             display: inline-flex;
             align-items: center;
@@ -1122,8 +1164,44 @@
         .tool-activity {
             display: flex;
             flex-wrap: wrap;
+            align-items: center;
             gap: 6px;
-            margin: 1px 0 3px;
+            margin: 8px 0;
+            padding: 2px 0 2px 10px;
+            border-left: 2px solid var(--border-color);
+        }
+        /* #3: czytelny podział odpowiedzi - sekcje oddzielone separatorami */
+        .thinking-box + .tool-activity { margin-top: 10px; }
+        .tool-activity + .answer-content {
+            margin-top: 10px;
+            border-top: 1px solid var(--border-color);
+            padding-top: 10px;
+        }
+        .tool-badge.clickable { cursor: pointer; }
+        .tool-badge.clickable:hover { border-color: var(--accent); }
+        .tool-badge .tool-caret { font-size: 10px; color: var(--text-muted); }
+        .modal-box.tool-output-box {
+            width: min(760px, 100%);
+            max-height: 84vh;
+            display: flex;
+            flex-direction: column;
+        }
+        .tool-output-pre {
+            flex: 1 1 auto;
+            min-height: 120px;
+            max-height: 58vh;
+            overflow: auto;
+            margin: 0 0 14px;
+            padding: 10px 12px;
+            background: var(--bg-main);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: var(--text-secondary);
         }
         .tool-badge {
             display: inline-flex;
@@ -1306,6 +1384,119 @@
         .risk-policy-row select { width: 100px; padding: 5px 7px; }
         .settings-hint { color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
 
+        /* ===== Wiele czatów naraz ===== */
+        /* #messages pozostaje kontenerem scrolla; szerokość i kolumnę
+           przenosimy na .chat-pane, żeby każdy czat miał owny banner. */
+        #messages { gap: 0; padding: 24px 12px; }
+        .chat-pane {
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            width: min(820px, calc(100% - 28px));
+            align-self: center;
+        }
+        .chat-stream { display: flex; flex-direction: column; gap: 18px; }
+        .chat-pane[hidden] { display: none; }
+        .row-state { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+        .row-spin {
+            width: 14px; height: 14px; border-radius: 50%;
+            border: 2px solid var(--border-color);
+            border-top-color: var(--accent);
+            animation: spin 0.9s linear infinite;
+        }
+        .row-dot {
+            width: 9px; height: 9px; border-radius: 50%;
+            box-shadow: 0 0 0 2px var(--bg-sidebar);
+        }
+        .row-dot.unread { background: var(--accent); }
+        .row-dot.pending { background: #d99a2b; }
+        .history .row.generating { border-left: 2px solid var(--accent); }
+        .history .row.pending { border-left: 2px solid #d99a2b; }
+        .pane-banner {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px 12px; margin-bottom: 2px;
+            border: 1px solid var(--border-color); border-radius: 9px;
+            background: var(--bg-surface); color: var(--text-secondary);
+            font-size: 12px;
+        }
+        .pane-banner[hidden] { display: none; }
+        .pane-banner .row-spin { flex: 0 0 auto; }
+        .pane-banner strong { color: var(--text-primary); }
+        .pane-banner button {
+            margin-left: 12px; padding: 5px 10px; border-radius: 7px;
+            border: 1px solid var(--border-color); background: var(--bg-subtle);
+            color: var(--text-primary); font-size: 11.5px;
+        }
+        .pane-banner button:hover { background: var(--bg-hover); }
+
+        /* ===== Sekcja MCP ===== */
+        .mcp-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+        .mcp-card {
+            display: flex; flex-direction: column; gap: 8px;
+            padding: 12px 14px; background: var(--bg-main);
+            border: 1px solid var(--border-color); border-radius: 10px;
+        }
+        .mcp-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .mcp-card-head .mcp-name {
+            flex: 1 1 auto; min-width: 0; font-weight: 600;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .mcp-state-dot {
+            width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto;
+            background: var(--text-muted);
+        }
+        .mcp-state-dot.on { background: var(--success); }
+        .mcp-state-dot.off { background: var(--text-muted); }
+        .mcp-state-dot.err { background: var(--danger); }
+        .mcp-state-badge {
+            flex: 0 0 auto; padding: 2px 8px; border-radius: 999px;
+            font-size: 10.5px; border: 1px solid var(--border-color);
+            color: var(--text-secondary); background: var(--bg-surface);
+        }
+        .mcp-state-badge.on { border-color: var(--success); color: var(--success); }
+        .mcp-state-badge.err { border-color: var(--danger); color: var(--danger); }
+        .mcp-state-badge.off { color: var(--text-muted); }
+        .mcp-meta { color: var(--text-muted); font-size: 11.5px; line-height: 1.45; }
+        .mcp-meta code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+        .mcp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .mcp-actions button, .mcp-form button {
+            padding: 6px 10px; border-radius: 7px; font-size: 11.5px;
+            border: 1px solid var(--border-color); background: var(--bg-subtle);
+            color: var(--text-primary);
+        }
+        .mcp-actions button:hover:not(:disabled),
+        .mcp-form button:hover:not(:disabled) { background: var(--bg-hover); }
+        .mcp-actions button.danger { color: var(--danger); }
+        .mcp-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .mcp-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+        .mcp-tool-policy {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 4px 8px; border-radius: 7px;
+            background: var(--bg-surface); border: 1px solid var(--border-color);
+            font-size: 11.5px;
+        }
+        .mcp-tool-policy select { padding: 3px 6px; font-size: 11px; width: auto; }
+        .mcp-form {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 10px; margin: 12px 0; padding: 14px;
+            background: var(--bg-main); border: 1px solid var(--border-color);
+            border-radius: 10px;
+        }
+        .mcp-form .field-wide { grid-column: 1 / -1; }
+        .mcp-form[hidden] { display: none; }
+        .mcp-form textarea {
+            min-height: 54px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            font-size: 12px;
+        }
+        .mcp-form small { color: var(--text-muted); font-size: 11px; display: block; margin-top: 3px; }
+        .mcp-form-actions { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .mcp-error {
+            padding: 9px 11px; border-radius: 8px; font-size: 12.5px; line-height: 1.4;
+            background: var(--danger-soft); border: 1px solid var(--danger); color: var(--danger);
+        }
+        .mcp-empty { color: var(--text-muted); font-size: 12.5px; padding: 10px 0; }
+        .view-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+
         @media (max-width: 650px) {
             aside { width: 190px; flex-basis: 190px; padding: 18px 9px; }
             header { padding: 0 16px; }
@@ -1328,6 +1519,12 @@
         <nav aria-label="Nawigacja">
             <button class="nav-button active" id="chat-nav" type="button">
                 <i class="ph ph-chats-circle"></i> Rozmowa
+            </button>
+            <button class="nav-button" id="mcp-nav" type="button">
+                <i class="ph ph-plugs-connected"></i> MCP
+            </button>
+            <button class="nav-button" id="tools-nav" type="button">
+                <i class="ph ph-wrench"></i> Narzędzia
             </button>
             <button class="nav-button" id="settings-nav" type="button">
                 <i class="ph ph-gear"></i> Ustawienia
@@ -1520,6 +1717,147 @@
                 </select>
             </label>
 
+            <h3>Przechowywanie czatów</h3>
+            <label class="field">
+                <span>Maksymalna liczba czatów (0 = bez limitu)</span>
+                <input id="max-chats" type="number" min="0">
+            </label>
+            <label class="field">
+                <span>Usuwaj czaty po (dniach, 0 = nigdy)</span>
+                <input id="max-age-days" type="number" min="0">
+            </label>
+
+            <h3>Głos</h3>
+            <label class="check"><input id="tts-enabled" type="checkbox"> Czytaj odpowiedzi na głos</label>
+            <label class="check"><input id="stt-auto-send" type="checkbox"> Wysyłaj automatycznie po rozpoznaniu mowy</label>
+            <label class="check"><input id="voice-control-enabled" type="checkbox"> Sterowanie interfejsem komendami głosowymi</label>
+            <p class="settings-hint">Rozpoznawane komendy PL/EN (przechwytywane przed wysłaniem do modelu): „stop”, „przerwij” / „cancel”, „nowy czat” / „new chat”, „włącz/wyłącz głos” / „voice on/off”, „tryb ciemny/jasny” / „dark/light mode”, „ustawienia” / „settings”, „wróć do czatu” / „back to chat”, „ponów odpowiedź” / „retry”.</p>
+            <label class="check"><input id="wake-word-enabled" type="checkbox"> Wybudzanie głosowe („Hey Jarvis”)</label>
+            <label class="field">
+                <span>Model wake word (openWakeWord: np. hey_jarvis lub ścieżka .onnx)</span>
+                <input id="wake-word-model" type="text" placeholder="hey_jarvis">
+            </label>
+            <label class="field">
+                <span>Próg detekcji wake word (0.05–0.99)</span>
+                <input id="wake-word-threshold" type="number" min="0.05" max="0.99" step="0.05" value="0.5">
+            </label>
+            <label class="field">
+                <span>Auto-stop po ciszy (s)</span>
+                <input id="stt-silence-timeout" type="number" min="0.3" max="10" step="0.1" value="1.5">
+            </label>
+            <label class="field">
+                <span>Maksymalny czas nagrania mikrofonu (s)</span>
+                <input id="stt-max-seconds" type="number" min="5" max="300" step="1" value="60">
+            </label>
+
+            <p id="settings-status" role="status"></p>
+        </section>
+        <section id="mcp-panel">
+            <h2>MCP</h2>
+            <p>Serwery Model Context Protocol (MCP) rozszerzają agenta o zewnętrzne narzędzia.</p>
+
+            <h3>Serwery MCP</h3>
+            <p class="settings-hint" id="mcp-hint">
+                Serwery MCP rozszerzają agenta o zewnętrzne narzędzia.
+                Konfiguracja jest
+                zapisywana w pliku <code id="mcp-config-path"></code>; po każdej
+                zmianie połączenie jest natychmiast (re)konfigurowane.
+            </p>
+            <div class="mcp-actions" style="margin-bottom:8px;">
+                <button class="secondary" id="mcp-add-button" type="button">
+                    <i class="ph ph-plus"></i> Dodaj serwer
+                </button>
+                <button class="secondary" id="mcp-refresh-button" type="button">
+                    <i class="ph ph-arrows-clockwise"></i> Odśwież status
+                </button>
+                <button class="secondary" id="mcp-reload-button" type="button">
+                    <i class="ph ph-refresh-simple"></i> Reload z pliku
+                </button>
+            </div>
+            <p class="mcp-error" id="mcp-error" hidden></p>
+            <p id="mcp-status" role="status"></p>
+            <div class="mcp-list" id="mcp-server-list"></div>
+
+            <div class="mcp-form" id="mcp-form" hidden>
+                <label class="field">
+                    <span>Nazwa serwera</span>
+                    <input id="mcp-name" type="text" placeholder="echo" maxlength="64">
+                </label>
+                <label class="field">
+                    <span>Transport</span>
+                    <select id="mcp-transport">
+                        <option value="stdio">stdio (lokalny proces)</option>
+                        <option value="http">http (Streamable HTTP)</option>
+                    </select>
+                </label>
+                <label class="field">
+                    <span>Polecenie / command (stdio)</span>
+                    <input id="mcp-command" type="text" placeholder="${PYTHON}">
+                    <small>${PYTHON} i ${PROJECT_ROOT} są rozwijane automatycznie.</small>
+                </label>
+                <label class="field">
+                    <span>URL (http)</span>
+                    <input id="mcp-url" type="text" placeholder="http://127.0.0.1:8765/mcp">
+                </label>
+                <label class="field field-wide">
+                    <span>Argumenty (po jednym w linii)</span>
+                    <textarea id="mcp-args" rows="3" placeholder="${PROJECT_ROOT}/tests/mcp/mcp_echo_server.py"></textarea>
+                </label>
+                <label class="field">
+                    <span>Katalog roboczy (cwd)</span>
+                    <input id="mcp-cwd" type="text" placeholder="${PROJECT_ROOT}">
+                </label>
+                <label class="field">
+                    <span>Timeout narzędzia (s)</span>
+                    <input id="mcp-timeout" type="number" min="0.1" max="86400" step="0.5" value="8">
+                </label>
+                <label class="field">
+                    <span>Timeout startu (s)</span>
+                    <input id="mcp-startup-timeout" type="number" min="0.1" max="86400" step="0.5" value="20">
+                </label>
+                <label class="field">
+                    <span>Etykiety ryzyka</span>
+                    <select id="mcp-risk" multiple></select>
+                    <small>Default: external (pytanie o zgodę).</small>
+                </label>
+                <label class="field field-wide">
+                    <span>Zmienne środowiskowe (KEY=wartość, po jednym w linii)</span>
+                    <textarea id="mcp-env" rows="2"></textarea>
+                    <small>Wartości nie wracają z API (privacy); puste pole = zachować to, co jest w pliku.</small>
+                </label>
+                <label class="field field-wide">
+                    <span>Nagłówki HTTP (Header=ZMIENNA_ENV)</span>
+                    <textarea id="mcp-headers-env" rows="2" placeholder="Authorization=MY_MCP_TOKEN"></textarea>
+                    <small>Nagłówki z secretami tylko przez nazwy zmiennych środowiskowych.</small>
+                </label>
+                <label class="check"><input id="mcp-enabled" type="checkbox" checked> Serwer włączony (startuje z aplikacją)</label>
+                <label class="check"><input id="mcp-allow-all" type="checkbox"> Allow all remote tools (*)</label>
+                <label class="field field-wide">
+                    <span>Narzędzia: allow (po jednym w linii; puste = żadne)</span>
+                    <textarea id="mcp-allow" rows="2"></textarea>
+                </label>
+                <label class="field">
+                    <span>Narzędzia: deny</span>
+                    <textarea id="mcp-deny" rows="2"></textarea>
+                </label>
+                <label class="field">
+                    <span>Narzędzia: always ask</span>
+                    <textarea id="mcp-ask" rows="2"></textarea>
+                </label>
+                <div class="mcp-form-actions">
+                    <button class="primary" id="mcp-form-save" type="button" style="margin-top:0;">
+                        <i class="ph ph-floppy-disk"></i> Zapisz serwer
+                    </button>
+                    <button class="btn-cancel" id="mcp-form-cancel" type="button">Anuluj</button>
+                    <span class="settings-hint" id="mcp-form-hint"></span>
+                </div>
+            </div>
+        </section>
+
+        <section id="tools-panel">
+            <h2>Narzędzia</h2>
+            <p>Polityki narzędzi, poziom ryzyka i katalogi robocze agenta.</p>
+
             <h3>Katalogi robocze</h3>
             <p class="settings-hint" id="workspace-path"></p>
             <p class="settings-hint">Odczyt poza workspace wymaga zgody, chyba że
@@ -1541,17 +1879,7 @@
             </label>
             <p class="settings-hint" id="directory-env-hint" hidden></p>
 
-            <h3>Przechowywanie czatów</h3>
-            <label class="field">
-                <span>Maksymalna liczba czatów (0 = bez limitu)</span>
-                <input id="max-chats" type="number" min="0">
-            </label>
-            <label class="field">
-                <span>Usuwaj czaty po (dniach, 0 = nigdy)</span>
-                <input id="max-age-days" type="number" min="0">
-            </label>
-
-            <h3>Narzędzia</h3>
+            <h3>Polityki narzędzi</h3>
             <p class="settings-hint">Ryzyko narzędzia może mieć kilka etykiet jednocześnie.
                 Domyślne polityki działają dla etykiet; wpis per narzędzie ma pierwszeństwo.</p>
             <div id="risk-policy-list"></div>
@@ -1562,14 +1890,6 @@
             </button>
             <p id="tool-policy-status" role="status"></p>
 
-            <h3>Głos</h3>
-            <label class="check"><input id="tts-enabled" type="checkbox"> Czytaj odpowiedzi na głos</label>
-            <label class="check"><input id="stt-auto-send" type="checkbox"> Wysyłaj automatycznie po rozpoznaniu mowy</label>
-
-            <button class="primary" id="save-settings" type="button">
-                <i class="ph ph-floppy-disk"></i> Zapisz ustawienia
-            </button>
-            <p id="settings-status" role="status"></p>
         </section>
 
         <div id="composer-wrap">
@@ -1605,9 +1925,11 @@
                             <ul class="picker-list" id="quick-model-list" role="listbox" hidden aria-label="Wybierz model"></ul>
                         </div>
                     </label>
-                    <span id="mic-status" aria-live="polite"></span>
                 </div>
                 <div class="footer-right">
+                    <button id="wake-word-toggle" type="button" title="Przełącz wybudzanie głosowe „Hey Jarvis”">
+                        <i class="ph ph-ear"></i> <span id="wake-word-label">Hey Jarvis: OFF</span>
+                    </button>
                     <button id="stop-voice" type="button" title="Zatrzymaj odczytywanie głosu">
                         <i class="ph ph-speaker-slash"></i> Zatrzymaj głos
                     </button>
@@ -1631,6 +1953,7 @@
                     </div>
                 </div>
             </div>
+            <span id="mic-status" aria-live="polite"></span>
         </div>
     </main>
 
@@ -1712,6 +2035,8 @@
         const micIcon = $("mic-icon");
         const micStatus = $("mic-status");
         const chatNav = $("chat-nav");
+        const mcpNav = $("mcp-nav");
+        const toolsNav = $("tools-nav");
         const settingsNav = $("settings-nav");
         const showHistory = $("show-history");
         const historySection = $("history-section");
@@ -1736,6 +2061,138 @@
         let autoScroll = true;
         let currentView = "chat";
         let ctxUsage = null;
+
+        // ===== Wiele czatów naraz =====
+        // `panes` trzyma per-czat DOM i per-run state, więc generowanie jednego
+        // czatu nie znika, gdy użytkownik otworzy inny (issue #98).
+        const DRAFT = "";                       // key czatu jeszcze nie zapisanego
+        const panes = new Map();                 // chatId -> { id, root, stream, banner, run }
+        const chatMeta = new Map();              // chatId -> { generated_at, read_at } z API
+        const unreadChats = new Set();           // ukończono, a użytkownik nie widział
+        const pendingChats = new Map();          // chatId -> "approval" | "question"
+        const MAX_PANES = 12;                    // limit DOM; najstarsze idle panes są usuwane
+        const paneScrollTops = {};               // chatId -> scrollTop do przywrócenia
+
+        // `streaming`/`controller`/`ctxUsage` pozostają globalne, ale opisują
+        // wyłącznie czat aktualnie widoczny (syncActiveRunGlobals()).
+        function paneKey(chatId) {
+            return chatId === null || chatId === undefined ? DRAFT : String(chatId);
+        }
+
+        function makePane(chatId) {
+            const root = document.createElement("div");
+            root.className = "chat-pane";
+            root.dataset.chatId = String(chatId);
+            const banner = document.createElement("div");
+            banner.className = "pane-banner";
+            banner.hidden = true;
+            const stream = document.createElement("div");
+            stream.className = "chat-stream";
+            root.append(banner, stream);
+            const pane = { id: chatId, root, stream, banner, run: null };
+            panes.set(chatId, pane);
+            messages.append(root);
+            prunePanes();
+            return pane;
+        }
+
+        function getPane(chatId) {
+            const key = paneKey(chatId);
+            const existing = panes.get(key);
+            if (existing) return existing;
+            return makePane(key);
+        }
+
+        function prunePanes() {
+            if (panes.size <= MAX_PANES) return;
+            const droppable = [...panes.values()].filter(
+                (pane) => !pane.run && !pendingChats.has(pane.id) && pane.id !== paneKey(activeChatId)
+            );
+            while (panes.size > MAX_PANES && droppable.length) {
+                const pane = droppable.shift();
+                paneScrollTops[pane.id] = pane.root.scrollTop;
+                pane.root.remove();
+                panes.delete(pane.id);
+            }
+        }
+
+        // Stream DOM czatu aktualnie widocznego - tam trafiają nowe message boxy.
+        function activeStream() {
+            return getPane(activeChatId).stream;
+        }
+
+        function currentRun() {
+            const pane = panes.get(paneKey(activeChatId));
+            return pane ? pane.run : null;
+        }
+
+        function syncActiveRunGlobals() {
+            const run = currentRun();
+            const active = Boolean(run && run.streaming);
+            streaming = active;
+            controller = run ? run.controller : null;
+            sendButton.classList.toggle("stop", active);
+            sendIcon.className = active ? "ph-fill ph-stop" : "ph ph-paper-plane-tilt";
+            sendButton.setAttribute("aria-label", active ? "Zatrzymaj odpowiedź" : "Wyślij wiadomość");
+            ctxUsage = run ? run.ctxUsage : null;
+            renderCtxMeter();
+            updateExportState();
+        }
+
+        function setPaneGenerating(chatId, generating, background = false) {
+            // Top generation bar removed on request: the chat pane no longer
+            // shows a "Jarvis generuje odpowiedź…" banner. Generation state is
+            // still tracked (pane.run + API flags) and surfaced by the spinner
+            // in the chat history list plus the stop button in the composer.
+            void chatId; void generating; void background;
+        }
+
+        function markUnread(chatId) {
+            const key = paneKey(chatId);
+            if (!key || key === DRAFT || key === paneKey(activeChatId)) return;
+            unreadChats.add(key);
+            renderHistory();
+        }
+
+        function markPending(chatId, kind) {
+            const key = paneKey(chatId);
+            if (!key || key === DRAFT) return;
+            if (kind) pendingChats.set(key, kind);
+            else pendingChats.delete(key);
+            renderHistory();
+        }
+
+        // Otwieranie czatu = „przeczytano”. Kropka znika lokalnie natychmiast,
+        // a backend (POST /api/chats/{id}/read) utrzymuje flagę po reload/refresh.
+        async function markChatSeen(chatId) {
+            const key = paneKey(chatId);
+            if (!key || key === DRAFT) return;
+            unreadChats.delete(key);
+            const meta = chatMeta.get(key);
+            if (meta && meta.generated_at) meta.read_at = meta.generated_at;
+            renderHistory();
+            // Server jest źródłem prawdy po reloadu: POST /read podnosi read_at
+            // do generated_at, więc kolejna refreshChats nie przywróci kropki.
+            try {
+                const res = await api(`/api/chats/${encodeURIComponent(key)}/read`, { method: "POST" });
+                if (meta && res?.read_at) meta.read_at = res.read_at;
+                renderHistory();
+            } catch (error) {}
+        }
+
+        function stopGeneration(chatId) {
+            const key = paneKey(chatId);
+            const pane = panes.get(key);
+            if (!pane || !pane.run) return;
+            pane.run.abortRequested = true;
+            pane.run.controller?.abort();
+            pane.run.interruptedByUser = true;
+            if (key === paneKey(activeChatId)) {
+                hideApproval();
+                hideQuestion();
+            }
+            stopVoice();
+        }
 
         // Załączniki oczekujące na wysłanie: { file, previewUrl, id, uploading, removed }
         const attachButton = $("attach");
@@ -1929,6 +2386,23 @@
             }
         }
 
+        // Zapis/restore pozycji scrolla per czat, żeby przełączenie czatu
+        // nie zrzucił użytkownika na dole/górze listy.
+        function rememberPaneScroll() {
+            if (activeChatId !== null && activeChatId !== undefined) {
+                paneScrollTops[paneKey(activeChatId)] = messages.scrollTop;
+            }
+        }
+
+        function restorePaneScroll() {
+            const saved = Number(paneScrollTops[paneKey(activeChatId)] ?? 0);
+            if (!saved) {
+                messages.scrollTop = messages.scrollHeight;
+                return;
+            }
+            messages.scrollTop = Math.min(saved, messages.scrollHeight - messages.clientHeight);
+        }
+
         // Dopasowanie wysokości pola tekstowego i zwijanie do 1 linii po wyczyszczeniu
         function autoResizePrompt() {
             if (!promptInput.value) {
@@ -1959,6 +2433,7 @@
         let currentQuestionId = null;
         let currentQuestionOptions = [];
         let approvalBusy = false;
+        let approvalVoiceRetries = 0;
         let questionBusy = false;
 
         const RISK_POLICY_DEFAULTS = {
@@ -2005,7 +2480,7 @@
             source.className = "tool-source";
             source.textContent = item.source === "mcp"
                 ? `MCP · ${item.server || "serwer"}`
-                : "narzędzie";
+                : (item.source === "application" ? `Aplikacja · ${item.server || "zewnętrzna"}` : "narzędzie");
             badge.append(source);
 
             (Array.isArray(item.risk) ? item.risk : []).forEach((label) => badge.append(riskChip(label)));
@@ -2023,7 +2498,61 @@
             stateIcon.className = toolStatusIcon(status);
             state.append(stateIcon);
             badge.append(state);
+
+            // #3: klikalna pigułka otwiera podgląd wyniku narzędzia.
+            const output = typeof item.result === "string" ? item.result : "";
+            if (output) {
+                badge.classList.add("clickable");
+                badge.title = `Narzędzie: ${item.name || "?"} · status: ${status}${codeLabel} · kliknij, aby zobaczyć wynik narzędzia`;
+                const caret = document.createElement("i");
+                caret.className = "ph ph-caret-down tool-caret";
+                badge.append(caret);
+                badge.addEventListener("click", () => showToolOutputModal(item));
+            }
             return badge;
+        }
+
+        // #3: Modal z wyjściem narzędzia - "co dokładnie zwróciło narzędzie".
+        function showToolOutputModal(item) {
+            document.getElementById("tool-output-modal")?.remove();
+            const output = typeof item?.result === "string" ? item.result : "";
+            const backdrop = document.createElement("div");
+            backdrop.className = "modal-backdrop open";
+            backdrop.id = "tool-output-modal";
+            const box = document.createElement("div");
+            box.className = "modal-box tool-output-box";
+            const title = document.createElement("h3");
+            title.textContent = `Wynik narzędzia: ${item?.name || "?"}`;
+            const meta = document.createElement("p");
+            const status = item?.status || "ok";
+            const sourceLabel = item?.source === "mcp"
+                ? `MCP · ${item?.server || "serwer"}`
+                : "narzędzie wbudowane";
+            meta.textContent = `Status: ${status} · ${sourceLabel}${item?.code ? ` · ${item.code}` : ""}`;
+            const pre = document.createElement("pre");
+            pre.className = "tool-output-pre";
+            pre.textContent = output || "(narzędzie nie zwróciło żadnej treści)";
+            const actions = document.createElement("div");
+            actions.className = "modal-actions";
+            const close = document.createElement("button");
+            close.type = "button";
+            close.className = "btn-cancel";
+            close.textContent = "Zamknij";
+            close.addEventListener("click", () => backdrop.remove());
+            actions.append(close);
+            box.append(title, meta, pre, actions);
+            backdrop.append(box);
+            backdrop.addEventListener("click", (event) => {
+                if (event.target === backdrop) backdrop.remove();
+            });
+            const onKey = (event) => {
+                if (event.key === "Escape") {
+                    backdrop.remove();
+                    document.removeEventListener("keydown", onKey);
+                }
+            };
+            document.addEventListener("keydown", onKey);
+            document.body.append(backdrop);
         }
 
         function createToolActivity(tools) {
@@ -2035,13 +2564,14 @@
         }
 
         // #70: obrazy utworzone przez narzędzia (crop_image, resize_image) - z kontrolowanego
-        // endpointu załączników bieżącego czatu, także po ponownym otwarciu rozmowy.
-        function createToolImages(tools) {
-            if (!Array.isArray(tools) || !activeChatId) return null;
+        // endpointu załączników czatu, do którego należy run, także po ponownym
+        // otwarciu rozmowy lub gdy czat generuje w tle.
+        function createToolImages(tools, chatId = activeChatId) {
+            if (!Array.isArray(tools) || !chatId) return null;
             const images = tools.flatMap((item) => Array.isArray(item.attachments) ? item.attachments : [])
                 .filter((attachment) => attachment && attachment.id)
                 .map((attachment) => ({
-                    url: `/api/chats/${activeChatId}/attachments/${encodeURIComponent(attachment.id)}`,
+                    url: `/api/chats/${chatId}/attachments/${encodeURIComponent(attachment.id)}`,
                     name: attachment.name
                         ? `${attachment.name}${attachment.width ? ` (${attachment.width}×${attachment.height} px)` : ""}`
                         : "",
@@ -2074,6 +2604,7 @@
         function hideApproval() {
             currentApprovalId = null;
             approvalBusy = false;
+            approvalVoiceRetries = 0;
             $("approval-modal")?.classList.remove("open");
             setModalWarning($("approval-status"), "");
             if (approvalInline) {
@@ -2100,7 +2631,7 @@
             tool.className = "approval-inline-tool";
             tool.textContent = event.source === "mcp"
                 ? `${event.tool} (MCP · ${event.server || "serwer"})`
-                : event.tool;
+                : (event.description || event.tool);
             card.append(tool);
 
             const risk = document.createElement("div");
@@ -2132,7 +2663,8 @@
             session.className = "btn-danger";
             session.textContent = "Zezwól w sesji";
             session.addEventListener("click", () => resolveApproval("allow_session"));
-            actions.append(deny, once, session);
+            actions.append(deny, once);
+            if (event.allow_session !== false) actions.append(session);
             card.append(actions);
 
             bubble.append(card);
@@ -2142,6 +2674,7 @@
         function showApproval(event, bubble = null) {
             currentApprovalId = event.id;
             approvalBusy = false;
+            approvalVoiceRetries = 0;
             const risk = Array.isArray(event.risk) ? event.risk : [];
             if (approvalInline) {
                 approvalInline.remove();
@@ -2156,17 +2689,25 @@
                 console.error("Brak elementu modalnego zgody; pozostaje karta inline.");
                 return;
             }
+            $("approval-session").hidden = event.allow_session === false;
             $("approval-title").textContent = "Zgoda na narzędzie";
             $("approval-tool").textContent = event.source === "mcp"
                 ? `${event.tool} (MCP · ${event.server || "serwer"})`
-                : event.tool;
+                : (event.description || event.tool);
             fillRiskChips($("approval-risk"), risk);
             const args = event.arguments && Object.keys(event.arguments).length
                 ? JSON.stringify(event.arguments, null, 2)
                 : "Brak argumentów.";
             $("approval-args").textContent = args;
+            $("approval-session").hidden = event.allow_session === false;
             setModalWarning($("approval-status"), "");
             modal.classList.add("open");
+            if (wakeWordRunning && settings.audio_enabled !== false) {
+                const msg = "Słucham decyzji — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów” (albo najpierw „Hey Jarvis”)…";
+                micStatus.textContent = msg;
+                setModalWarning($("approval-status"), msg);
+                api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+            }
         }
 
         async function resolveApproval(decision) {
@@ -2378,37 +2919,25 @@
         }
 
         function configureMermaid() {
-            if (!window.mermaid) return;
+            // Pele themes itself through CSS variables (--pele-*); the diagram
+            // SVG re-colors on theme change without re-rendering. Keep the
+            // variable set in sync with the active theme for label measurement.
             const root = document.documentElement;
             const colors = getComputedStyle(root);
             const color = (name) => colors.getPropertyValue(name).trim();
-            window.mermaid.initialize({
-                startOnLoad: false,
-                securityLevel: "strict",
-                htmlLabels: false,
-                theme: "base",
-                themeVariables: {
-                    background: color("--bg-surface"),
-                    primaryColor: color("--bg-subtle"),
-                    primaryTextColor: color("--text-primary"),
-                    primaryBorderColor: color("--accent"),
-                    lineColor: color("--text-secondary"),
-                    secondaryColor: color("--bg-main"),
-                    secondaryTextColor: color("--text-primary"),
-                    secondaryBorderColor: color("--border-color"),
-                    tertiaryColor: color("--bg-surface"),
-                    tertiaryTextColor: color("--text-primary"),
-                    tertiaryBorderColor: color("--border-color"),
-                    mainBkg: color("--bg-subtle"),
-                    nodeBorder: color("--accent"),
-                    clusterBkg: color("--bg-main"),
-                    clusterBorder: color("--border-color"),
-                    edgeLabelBackground: color("--bg-surface"),
-                    titleColor: color("--text-primary"),
-                    fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
-                },
-                flowchart: { htmlLabels: false },
-            });
+            root.style.setProperty("--pele-bg", color("--bg-surface"));
+            root.style.setProperty("--pele-fg", color("--text-primary"));
+            root.style.setProperty("--pele-muted", color("--text-secondary"));
+            root.style.setProperty("--pele-line", color("--text-secondary"));
+            root.style.setProperty("--pele-surface", color("--bg-subtle"));
+            root.style.setProperty("--pele-surface-alt", color("--bg-main"));
+            root.style.setProperty("--pele-border", color("--border-color"));
+            root.style.setProperty("--pele-accent", color("--accent"));
+            root.style.setProperty("--pele-critical", color("--danger"));
+            root.style.setProperty("--pele-error", color("--danger"));
+            root.style.setProperty("--pele-fg-on-light", color("--text-primary"));
+            root.style.setProperty("--pele-fg-on-dark", color("--text-primary"));
+            root.style.setProperty("--pele-font", 'system-ui, -apple-system, "Segoe UI", sans-serif');
         }
 
         function showMermaidView(block, view) {
@@ -2433,15 +2962,23 @@
             error.textContent = "";
             showMermaidView(block, "source");
 
-            if (!window.mermaid) {
+            if (!window.pele) {
+                // Pele ładowane jest jako moduł ES (odroczone); gdy dojdzie,
+                // wyrenderowanie bloku ponownie.
+                if (!window.__peleFailed) {
+                    document.addEventListener("pele-ready", () => queueMermaidRender(block), { once: true });
+                    return;
+                }
                 block.dataset.renderState = "error";
-                error.textContent = "Biblioteka Mermaid jest niedostępna. Wyświetlam kod źródłowy.";
+                error.textContent = "Biblioteka Pele jest niedostępna. Wyświetlam kod źródłowy.";
                 showMermaidView(block, "source");
                 return;
             }
 
             try {
-                const result = await window.mermaid.render(renderId, source);
+                const result = window.pele.render(source, {
+                    fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+                });
                 if (!block.isConnected || block.dataset.renderId !== renderId) return;
                 const safeSvg = window.DOMPurify.sanitize(result.svg, {
                     USE_PROFILES: { svg: true, svgFilters: true },
@@ -2458,8 +2995,6 @@
                 block.dataset.parseError = String(renderError.message || renderError);
                 error.textContent = `Nie udało się wyrenderować diagramu Mermaid: ${block.dataset.parseError}. Wyświetlam kod źródłowy.`;
                 showMermaidView(block, "source");
-            } finally {
-                document.getElementById(`d${renderId}`)?.remove();
             }
         }
 
@@ -2469,9 +3004,10 @@
         }
 
         function refreshMermaidTheme() {
-            document.querySelectorAll(".mermaid-block").forEach((block) => {
-                queueMermaidRender(block);
-            });
+            // Pele SVGs follow the theme through CSS variables, so a re-render
+            // is not required for colors. Re-measure labels instead: a wider
+            // variable set (font) could change node sizes.
+            configureMermaid();
         }
 
         function setMarkdown(element, markdown) {
@@ -2624,20 +3160,20 @@
             return details;
         }
 
-        function renderStoppedDivider() {
+        function renderStoppedDivider(stream = activeStream()) {
             const divider = document.createElement("div");
             divider.className = "stopped-divider interrupted";
             divider.innerHTML = "<span>Odpowiedź została przerwana</span>";
-            messages.append(divider);
-            messages.scrollTop = messages.scrollHeight;
+            stream.append(divider);
+            scrollToBottom(true);
         }
 
-        function appendRetryAction() {
-            messages.querySelectorAll(".retry-row").forEach((row) => row.remove());
-            messages.querySelectorAll(".retry-target").forEach((node) => {
+        function appendRetryAction(stream = activeStream()) {
+            stream.querySelectorAll(".retry-row").forEach((row) => row.remove());
+            stream.querySelectorAll(".retry-target").forEach((node) => {
                 node.classList.remove("retry-target");
             });
-            const candidates = [...messages.querySelectorAll(
+            const candidates = [...stream.querySelectorAll(
                 ".message.agent.interrupted, .stopped-divider.interrupted"
             )];
             const target = candidates.at(-1);
@@ -2666,14 +3202,15 @@
             button.textContent = "Ponów odpowiedź";
             button.addEventListener("click", retryLastResponse);
             row.append(button);
-            messages.append(row);
-            messages.scrollTop = messages.scrollHeight;
+            stream.append(row);
+            scrollToBottom(true);
         }
 
         async function retryLastResponse() {
-            if (streaming || !activeChatId) return;
-            messages.querySelectorAll(".retry-row").forEach((row) => row.remove());
-            messages.querySelectorAll(".retry-target").forEach((node) => node.remove());
+            const pane = getPane(activeChatId);
+            if (pane.id === DRAFT || pane.run?.streaming || chatIsGenerating(activeChatId)) return;
+            pane.stream.querySelectorAll(".retry-row").forEach((row) => row.remove());
+            pane.stream.querySelectorAll(".retry-target").forEach((node) => node.remove());
             await sendMessage("", [], { retry: true });
         }
 
@@ -2699,8 +3236,8 @@
             return list;
         }
 
-        function renderMessage(text, sender, attachments = [], tools = []) {
-            messages.querySelector(".empty")?.remove();
+        function renderMessage(text, sender, attachments = [], tools = [], stream = activeStream(), blocks = []) {
+            stream.querySelector(".empty")?.remove();
             const parsed = sender === "agent" && text ? splitThinkTags(text) : null;
             if (parsed && !parsed.thinking && !parsed.answer && parsed.stopped) {
                 renderStoppedDivider();
@@ -2726,23 +3263,49 @@
             const bubble = document.createElement("div");
             bubble.className = "bubble";
 
-            if (sender === "agent") {
-                const activity = createToolActivity(tools);
-                if (activity) bubble.append(activity);
-                const toolImages = createToolImages(tools);
-                if (toolImages) bubble.append(toolImages);
-            }
+            const hasBlocks = sender === "agent" && Array.isArray(blocks) && blocks.length > 0;
+            const toolActivity = !hasBlocks && sender === "agent" ? createToolActivity(tools) : null;
+            const toolImages = !hasBlocks && sender === "agent"
+                ? createToolImages(tools, paneKey(activeChatId) === DRAFT ? null : activeChatId)
+                : null;
 
-            if (parsed) {
+            if (hasBlocks) {
+                // #3: chronologiczny render zapisanych bloków - myślenie/odpowiedź/narzędzia
+                // w kolejności, w jakiej pojawiły się podczas generowania.
+                blocks.forEach((block) => {
+                    if (block.kind === "thinking") {
+                        if ((block.text || "").trim()) bubble.append(createThinkingElement(block.text, false));
+                        return;
+                    }
+                    if (block.kind === "tools") {
+                        const items = Array.isArray(block.tools) ? block.tools : [];
+                        const activity = createToolActivity(items);
+                        if (activity) bubble.append(activity);
+                        const images = createToolImages(items, paneKey(activeChatId) === DRAFT ? null : activeChatId);
+                        if (images) bubble.append(images);
+                        return;
+                    }
+                    const answer = document.createElement("div");
+                    answer.className = "answer-content";
+                    setMarkdown(answer, block.text || "");
+                    bubble.append(answer);
+                });
+            } else if (parsed) {
+                // #3: kolejność sekwencyjna - myślenie (dropdown) → narzędzia
+                // (pigułki z podglądem wyniku) → odpowiedź, z separatorami.
                 if (parsed.thinking) {
                     bubble.append(createThinkingElement(parsed.thinking, false));
                 }
+                if (toolActivity) bubble.append(toolActivity);
+                if (toolImages) bubble.append(toolImages);
                 const answer = document.createElement("div");
                 answer.className = "answer-content";
                 setMarkdown(answer, parsed.answer);
                 bubble.append(answer);
             } else {
                 if (attachments.length) bubble.append(createAttachmentsElement(attachments));
+                if (toolActivity) bubble.append(toolActivity);
+                if (toolImages) bubble.append(toolImages);
                 if (text) {
                     const content = document.createElement("span");
                     content.textContent = text;
@@ -2750,13 +3313,18 @@
                 }
             }
 
-            const hasAnswer = parsed
-                ? Boolean(parsed.answer && parsed.answer.trim())
-                : Boolean(text && text.trim());
+            const hasAnswer = hasBlocks
+                ? blocks.some((block) => block.kind === "answer" && (block.text || "").trim())
+                : parsed
+                    ? Boolean(parsed.answer && parsed.answer.trim())
+                    : Boolean(text && text.trim());
             if (sender === "agent" && !hasAnswer && !(parsed && parsed.stopped)) {
+                const usedTools = hasBlocks
+                    ? blocks.some((block) => block.kind === "tools" && Array.isArray(block.tools) && block.tools.length)
+                    : Array.isArray(tools) && tools.length;
                 const note = document.createElement("div");
                 note.className = "answer-content no-answer";
-                note.textContent = Array.isArray(tools) && tools.length
+                note.textContent = usedTools
                     ? "Model użył narzędzia, ale nie zwrócił odpowiedzi. Spróbuj ponownie."
                     : "(brak odpowiedzi)";
                 bubble.append(note);
@@ -2764,9 +3332,8 @@
 
             body.append(label, bubble);
             message.append(avatar, body);
-            messages.append(message);
-            if (parsed?.stopped) renderStoppedDivider();
-            messages.scrollTop = messages.scrollHeight;
+            stream.append(message);
+            scrollToBottom(false);
             return bubble;
         }
 
@@ -2777,15 +3344,36 @@
         });
 
         function renderEmpty() {
-            messages.replaceChildren();
+            const stream = activeStream();
+            stream.replaceChildren();
             const empty = document.createElement("div");
             empty.className = "empty";
             empty.innerHTML = '<i class="ph-fill ph-robot"></i><span>Napisz wiadomość, aby rozpocząć rozmowę z Jarvisem.</span>';
-            messages.append(empty);
+            stream.append(empty);
         }
 
         function setTitle(title) {
             $("chat-title").textContent = title;
+        }
+
+        function chatRunFlags(chat) {
+            // Live run w `panes` reaguje natychmiast; flags z API
+            // (/api/chats -> generating/pending) są źródłem po reloadu strony.
+            const key = paneKey(chat.id);
+            const pane = panes.get(key);
+            const run = pane?.run;
+            const flags = { generating: false, pending: false, unread: false };
+            if (run?.streaming || chat.generating) flags.generating = true;
+            if (run?.waiting || chat.pending || pendingChats.has(key)) flags.pending = true;
+            if (pane?.run?.finishedUnseen || unreadChats.has(key)) {
+                flags.unread = true;
+            } else {
+                const meta = chatMeta.get(key) || {};
+                const generated = chat.generated_at || meta.generated_at || "";
+                const read = pane ? (meta.read_at || chat.read_at || "") : (chat.read_at || "");
+                if (generated && generated > (read || "")) flags.unread = true;
+            }
+            return flags;
         }
 
         function renderHistory() {
@@ -2795,6 +3383,9 @@
                 const row = document.createElement("div");
                 row.className = "row";
                 row.classList.toggle("active", chat.id === activeChatId);
+                const state = chatRunFlags(chat);
+                row.classList.toggle("generating", state.generating);
+                row.classList.toggle("pending", state.pending);
 
                 const open = document.createElement("button");
                 open.type = "button";
@@ -2807,6 +3398,36 @@
                 span.style.textOverflow = "ellipsis";
                 open.append(icon, span);
                 open.addEventListener("click", () => openChat(chat.id));
+                const summary = [];
+                if (state.generating) summary.push("generuje odpowiedź");
+                if (state.pending) summary.push("oczekuje na zgodę lub pytanie");
+                if (state.unread) summary.push("nieprzeczytana ukończona odpowiedź");
+                open.title = summary.length
+                    ? `Czat „${chat.title}“: ${summary.join(" + ")}`
+                    : chat.title;
+
+                // Indykator po prawej: spinner (generuje), amber dot (oczekuje
+                // zgody), blue dot (nieprzeczytana ukończona odpowiedź).
+                const indicator = document.createElement("span");
+                indicator.className = "row-state";
+                indicator.setAttribute("aria-hidden", "true");
+                if (state.generating) {
+                    const spin = document.createElement("span");
+                    spin.className = "row-spin";
+                    spin.title = "Generowanie w toku";
+                    indicator.append(spin);
+                }
+                if (state.pending) {
+                    const dot = document.createElement("span");
+                    dot.className = "row-dot pending";
+                    dot.title = "Oczekuje na zgodę lub pytania";
+                    indicator.append(dot);
+                } else if (state.unread) {
+                    const dot = document.createElement("span");
+                    dot.className = "row-dot unread";
+                    dot.title = "Nieprzeczytana ukończona odpowiedź";
+                    indicator.append(dot);
+                }
 
                 const remove = document.createElement("button");
                 remove.type = "button";
@@ -2815,9 +3436,24 @@
                 remove.innerHTML = '<i class="ph ph-trash"></i>';
                 remove.addEventListener("click", () => removeChat(chat.id));
 
-                row.append(open, remove);
+                row.append(open, indicator, remove);
                 history.append(row);
             });
+        }
+
+        // Czat marked as generating per czat (API + lokalne runy) - diff
+        // z poprzednego snapshotu wykrywa "skończono, gdy nie patrzyłeś".
+        let generatingSnapshot = new Set();
+
+        function currentlyGeneratingIds() {
+            const ids = new Set();
+            chats.forEach((chat) => {
+                if (chat.generating) ids.add(paneKey(chat.id));
+            });
+            for (const pane of panes.values()) {
+                if (pane.run?.streaming) ids.add(pane.id);
+            }
+            return ids;
         }
 
         async function refreshChats() {
@@ -2826,6 +3462,49 @@
             } catch (error) {
                 chats = [];
             }
+            chats.forEach((chat) => {
+                const key = paneKey(chat.id);
+                const meta = chatMeta.get(key) || {};
+                meta.generated_at = chat.generated_at || "";
+                // read_at z API wygrywa z lokalnym, ten lokalny tylko przyspiesza UI.
+                if (chat.read_at) meta.read_at = chat.read_at;
+                else if (!meta.read_at) meta.read_at = "";
+                chatMeta.set(key, meta);
+                if (chat.pending) pendingChats.set(key, chat.pending);
+                else pendingChats.delete(key);
+                const pane = panes.get(key);
+                const generated = chat.generated_at || "";
+                const read = meta.read_at || "";
+                if (pane && !pane.run && generated && generated > read) {
+                    unreadChats.add(key);
+                }
+            });
+
+            // Run ukończył się, gdy użytkownik oglądał inny czat (także po
+            // reloadu strony, gdzie strumień żyje tylko po stronie API).
+            const nowGenerating = currentlyGeneratingIds();
+            const visibleKey = paneKey(activeChatId);
+            for (const key of generatingSnapshot) {
+                if (nowGenerating.has(key) || key === visibleKey) continue;
+                const chat = chats.find((c) => paneKey(c.id) === key);
+                if (!chat || unreadChats.has(key)) continue;
+                unreadChats.add(key);
+                showToast(
+                    `Zakończono odpowiedź w czacie „${chat.title}“ - kliknij w historii, aby ją zobaczyć.`,
+                    "success",
+                    5200,
+                );
+            }
+            generatingSnapshot = nowGenerating;
+
+            // Po reloadu: API mówi, że czat generuje, ale lokalny run znikął.
+            for (const key of nowGenerating) {
+                const pane = panes.get(key);
+                if (pane && !pane.run && key !== visibleKey) {
+                    setPaneGenerating(key, true, true);
+                }
+            }
+
             renderHistory();
             const active = chats.find((chat) => chat.id === activeChatId);
             if (active) setTitle(active.title);
@@ -2954,41 +3633,155 @@
             if (event.key === "Escape") closeExportMenu();
         });
 
+        // ===== Przełączanie czatów (wiele czatów naraz) =====
+        function applyPaneInteraction(pane) {
+            // Przy powrotu do czatu, który wciąż czeka na zgody/pytania,
+            // modal wraca z `pendingEvent` zapisanym w strumieniu tego czatu.
+            const run = pane?.run;
+            if (!run?.waiting || !run.pendingEvent) return;
+            if (run.waiting === "approval") {
+                showApproval(run.pendingEvent, run.pendingBubble || null);
+            } else if (run.waiting === "question") {
+                showQuestion(run.pendingEvent);
+            }
+        }
+
+        function setActiveChat(chatId) {
+            const key = paneKey(chatId);
+            if (activeChatId !== null && activeChatId !== undefined) {
+                paneScrollTops[paneKey(activeChatId)] = messages.scrollTop;
+            }
+            hideApproval();
+            hideQuestion();
+            for (const pane of panes.values()) pane.root.hidden = pane.id !== key;
+            getPane(key).root.hidden = false;
+            activeChatId = chatId;
+            syncActiveRunGlobals();
+            applyPaneInteraction(panes.get(key));
+            restorePaneScroll();
+        }
+
+        function chatHasRun(chatId) {
+            const pane = panes.get(paneKey(chatId));
+            return Boolean(pane?.run?.streaming);
+        }
+
+        // Czat „generuje“ = lokalny run lub flaga z API (np. strumień przeżył
+        // reload strony). Wysłanie drugiego message w taki czat sparaliżowałby
+        // wspólną sesję agenta, więc GUI je blokuje.
+        function chatIsGenerating(chatId) {
+            if (chatHasRun(chatId)) return true;
+            const chat = chats.find((c) => paneKey(c.id) === paneKey(chatId));
+            return Boolean(chat?.generating);
+        }
+
+        // Przy otwarciu czatu, który generuje w tle (lub po reloadu strony),
+        // modal zgody wraca z /api/chats/{id}/pending, jeżeli lokalny run go
+        // jeszcze nie złapał go strumień.
+        async function restorePendingInteraction(chatId, pane) {
+            const run = pane?.run;
+            if (run?.waiting && run.pendingEvent) return;   // applyPaneInteraction
+            let data = null;
+            try {
+                data = await api(`/api/chats/${encodeURIComponent(chatId)}/pending`);
+            } catch (error) {
+                return;
+            }
+            const events = (data?.pending || []).filter(Boolean);
+            if (!events.length) return;
+            const event = events[0];
+            if (event.type === "approval_required") {
+                if (run) {
+                    run.waiting = "approval";
+                    run.pendingEvent = event;
+                    run.pendingBubble = run.bubble || null;
+                }
+                markPending(chatId, "approval");
+                showApproval(event, run?.bubble || null);
+            } else if (event.type === "user_input_required") {
+                if (run) {
+                    run.waiting = "question";
+                    run.pendingEvent = event;
+                }
+                markPending(chatId, "question");
+                showQuestion(event);
+            }
+        }
+
         async function openChat(id) {
-            if (streaming) return;
+            const pane = panes.get(paneKey(id));
+            if (pane?.run?.streaming) {
+                // Czat już generuje - po prostu przełącz widok, strumień
+                // żyje w panes i nie trzeba go ponownie pobierać z API.
+                setActiveChat(id);
+                await restorePendingInteraction(id, pane);
+                await markChatSeen(id);
+                chatNav.click();
+                return;
+            }
             try {
                 const chat = await api(`/api/chats/${id}`);
-                activeChatId = chat.id;
-                messages.replaceChildren();
-chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => renderMessage(
+                const target = getPane(chat.id);
+                // Ustaw czat jako active PRZED renderowaniem, żeby createToolImages
+                // użył właściwego ID czatu przy załącznikach narzędzi (#70).
+                setActiveChat(chat.id);
+                await restorePendingInteraction(chat.id, target);
+                target.stream.replaceChildren();
+                const stream = target.stream;
+                chat.messages.forEach(({ role, content, attachments = [], tools = [], blocks = [] }) => renderMessage(
                     content,
                     role === "user" ? "user" : "agent",
-                    attachments.map((id) => ({ url: `/api/chats/${chat.id}/attachments/${id}`, name: "" })),
+                    attachments.map((attId) => ({ url: `/api/chats/${chat.id}/attachments/${attId}`, name: "" })),
                     tools,
+                    stream,
+                    blocks,
                 ));
                 const lastMessage = chat.messages[chat.messages.length - 1];
                 if (
                     lastMessage?.role === "assistant"
                     && /<stopped\b[^>]*?\/?>/i.test(String(lastMessage.content || ""))
                 ) {
-                    appendRetryAction();
+                    appendRetryAction(stream);
                 }
-                await repairInvalidMermaidBlocks(messages, id);
+                await repairInvalidMermaidBlocks(stream, id);
                 if (!chat.messages.length) renderEmpty();
+                chatMeta.set(chat.id, {
+                    generated_at: chat.generated_at || "",
+                    read_at: chat.generated_at || "",
+                });
+                unreadChats.delete(chat.id);
+                pendingChats.delete(chat.id);
                 setTitle(chat.title);
                 renderHistory();
                 updateExportState();
                 chatNav.click();
+                // Sam zapis "read" po przejrzeniu - tylko gdy czat był nieprzeczytany.
+                api(`/api/chats/${encodeURIComponent(chat.id)}/read`, { method: "POST" }).catch(() => {});
             } catch (error) {
                 await refreshChats();
             }
         }
 
         function newChat(force = false) {
-            if (streaming && !force) return;
+            // Wieloczatomowość: „Nowy czat” nie przerwuje generowania w innych
+            // czatach - porzuca tylko nie-zapisany draft (jego run nie ma
+            // gdzie wrócić, bo chat_id jeszcze nie istnieje).
+            void force;
+            const draft = panes.get(DRAFT);
+            if (draft?.run?.streaming) {
+                draft.run.abortRequested = true;
+                draft.run.controller?.abort();
+            }
+            if (draft) {
+                draft.run = null;
+                draft.root.remove();
+                panes.delete(DRAFT);
+            }
             hideApproval();
             hideQuestion();
             activeChatId = null;
+            getPane(DRAFT);
+            setActiveChat(null);
             resetCtxMeter();
             renderEmpty();
             setTitle(NEW_CHAT_TITLE);
@@ -3003,11 +3796,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 const modal = $("confirm-modal");
                 const warning = $("confirm-warning");
                 const isCurrent = chat.id === activeChatId;
+                const generating = chatHasRun(chat.id);
                 $("confirm-desc").textContent = `Czy na pewno chcesz bezpowrotnie usunąć rozmowę „${chat.title}”?`;
 
-                if (isCurrent && streaming) {
+                if (isCurrent && generating) {
                     warning.style.display = "block";
                     warning.textContent = "Ten czat jest aktualnie otwarty i trwa w nim generowanie odpowiedzi. Usunięcie go natychmiast przerwie generowanie.";
+                } else if (generating) {
+                    warning.style.display = "block";
+                    warning.textContent = "W tym czacie trwa generowanie odpowiedzi. Usunięcie przerwie generowanie.";
                 } else if (isCurrent) {
                     warning.style.display = "block";
                     warning.textContent = "Ten czat jest aktualnie otwarty - po usunięciu zostaniesz przeniesiony do nowej rozmowy.";
@@ -3036,9 +3833,19 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             if (!confirmed) return;
 
             const isCurrent = id === activeChatId;
-            if (isCurrent && streaming) {
-                activeChatId = null;
-                controller?.abort();
+            const pane = panes.get(paneKey(id));
+            if (pane?.run?.streaming) {
+                pane.run.abortRequested = true;
+                pane.run.controller?.abort();
+            }
+            if (pane) {
+                pane.root.remove();
+                panes.delete(paneKey(id));
+            }
+            unreadChats.delete(paneKey(id));
+            pendingChats.delete(paneKey(id));
+            chatMeta.delete(paneKey(id));
+            if (isCurrent) {
                 hideApproval();
                 hideQuestion();
                 stopVoice();
@@ -3051,6 +3858,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         }
 
         function setStreaming(value) {
+            // Globalny "streaming" = active czat generuje (composer/stop button).
             streaming = value;
             sendButton.classList.toggle("stop", value);
             sendIcon.className = value ? "ph-fill ph-stop" : "ph ph-paper-plane-tilt";
@@ -3067,115 +3875,188 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             const retry = Boolean(options.retry);
             stopVoice();
             autoScroll = true;
-            if (!retry) renderMessage(text, "user", attachments);
-            const bubble = renderMessage("", "agent");
+            // Run przypisany do czatu, do którego wysyłamy - nie do widoku,
+            // więc przełączanie czatów w trakcie generowania nie przerywa strumienia.
+            let pane = getPane(activeChatId === null ? DRAFT : activeChatId);
+            const stream = pane.stream;
+            if (!retry) renderMessage(text, "user", attachments, [], stream);
+            const bubble = renderMessage("", "agent", [], [], stream);
             const dots = createDotsElement();
-            const answerEl = document.createElement("div");
-            answerEl.className = "answer-content";
-            bubble.replaceChildren(dots, answerEl);
+            bubble.replaceChildren(dots);
             scrollToBottom(true);
 
-            setStreaming(true);
-            controller = new AbortController();
+            const runController = new AbortController();
+            const run = {
+                controller: runController,
+                streaming: true,
+                abortRequested: false,
+                waiting: false,
+                error: false,
+                finishedUnseen: false,
+                ctxUsage: null,
+                pane,
+            };
+            pane.run = run;
+            run.bubble = bubble;
+            setPaneGenerating(pane.id, true);
+            if (pane.id === paneKey(activeChatId)) {
+                controller = runController;
+                setStreaming(true);
+            }
 
             let rawReply = "";
-            let streamThinking = "";
-            let thinkingBox = null;
-            let toolActivity = null;
-            let toolImages = null;
-            const toolEvents = [];
+            // #3: chronologiczne bloki - myślenie/odpowiedź/narzędzia trafiają do
+            // bańki w kolejności zdarzeń ze strumienia (sąsiednie bloki tego samego
+            // typu łączą się w jeden).
+            const blocks = [];
             let failed = false;
             let streamEndReason = null;
+            let runChatId = activeChatId;
+
+            const isActive = () => paneKey(runChatId) === paneKey(activeChatId);
+            const refreshChatMeta = async () => {
+                if (!runChatId) return;
+                try {
+                    const meta = await api(`/api/chats/${encodeURIComponent(runChatId)}`);
+                    chatMeta.set(runChatId, {
+                        generated_at: meta.generated_at || "",
+                        read_at: meta.read_at || "",
+                    });
+                } catch (error) {}
+            };
+
+            // #3: bloki chronologiczne - myślenie/odpowiedź/narzędzia renderujemy
+            // w kolejności, w jakiej zdarzenia płyną ze strumienia (sąsiednie
+            // bloki tego samego typu łączą się w jeden).
+            const removeDots = () => dots.remove();
+
+            const addBlock = (kind) => {
+                removeDots();
+                let el;
+                let block;
+                if (kind === "thinking") {
+                    el = createThinkingElement("", true);
+                    block = { kind, el, text: "" };
+                } else if (kind === "tools") {
+                    el = document.createElement("div");
+                    el.className = "tool-activity";
+                    block = { kind, el, items: [], imagesEl: null };
+                } else {
+                    el = document.createElement("div");
+                    el.className = "answer-content";
+                    block = { kind, el, text: "" };
+                }
+                bubble.append(el);
+                blocks.push(block);
+                return block;
+            };
+
+            const insertThinkingBlockBefore = (refBlock, text) => {
+                removeDots();
+                const el = createThinkingElement(text, true);
+                const block = { kind: "thinking", el, text };
+                bubble.insertBefore(el, refBlock.el);
+                const index = blocks.indexOf(refBlock);
+                blocks.splice(index < 0 ? blocks.length : index, 0, block);
+                return block;
+            };
+
+            const blockFor = (kind) => {
+                const last = blocks[blocks.length - 1];
+                if (last && last.kind === kind) return last;
+                return addBlock(kind);
+            };
+
+            const renderThinkingBlock = (block) => {
+                const content = block.el.querySelector(".thinking-content");
+                if (!content) return;
+                const atBottom = content.scrollHeight - content.scrollTop - content.clientHeight < 30;
+                const prevScrollTop = content.scrollTop;
+                setMarkdown(content, block.text);
+                content.scrollTop = atBottom ? content.scrollHeight : prevScrollTop;
+                block.el.classList.add("active");
+                const label = block.el.querySelector(".thinking-label");
+                if (label) label.textContent = "Jarvis myśli";
+            };
+
+            const findRunningTool = (name) => {
+                for (const candidate of blocks) {
+                    if (candidate.kind !== "tools") continue;
+                    for (let index = candidate.items.length - 1; index >= 0; index -= 1) {
+                        if (candidate.items[index].name === name && candidate.items[index].status === "running") {
+                            return { item: candidate.items[index], owner: candidate };
+                        }
+                    }
+                }
+                return null;
+            };
 
             const updateToolActivity = (event) => {
                 const name = event.tool;
                 if (!name) return;
-                if (!toolActivity) {
-                    toolActivity = document.createElement("div");
-                    toolActivity.className = "tool-activity";
-                    bubble.insertBefore(toolActivity, bubble.firstChild);
-                }
-                const status = event.type === "tool_start" ? "running" : (event.status || "ok");
-                if (event.type === "tool_start") {
-                    const item = {
-                        name,
-                        source: event.source || "builtin",
-                        server: event.server || null,
-                        risk: Array.isArray(event.risk) ? event.risk : [],
-                        status,
-                        code: event.code || null,
-                    };
-                    toolEvents.push(item);
-                    toolActivity.append(createToolBadge(item));
-                    return;
-                }
                 let item = null;
-                for (let index = toolEvents.length - 1; index >= 0; index -= 1) {
-                    if (toolEvents[index].name === name && toolEvents[index].status === "running") {
-                        item = toolEvents[index];
-                        break;
-                    }
-                }
-                if (!item) {
+                let owner = null;
+                if (event.type === "tool_start") {
+                    owner = blockFor("tools");
                     item = {
                         name,
                         source: event.source || "builtin",
                         server: event.server || null,
                         risk: Array.isArray(event.risk) ? event.risk : [],
-                        status,
+                        status: "running",
                         code: event.code || null,
                     };
-                    toolEvents.push(item);
-                    toolActivity.append(createToolBadge(item));
+                    owner.items.push(item);
                 } else {
-                    item.status = status;
-                    item.risk = Array.isArray(event.risk) ? event.risk : item.risk;
-                    item.code = event.code || item.code;
-                    toolActivity.replaceChildren(...toolEvents.map(createToolBadge));
+                    const found = findRunningTool(name);
+                    if (found) {
+                        item = found.item;
+                        owner = found.owner;
+                        item.status = event.status || "ok";
+                        item.risk = Array.isArray(event.risk) ? event.risk : item.risk;
+                        item.code = event.code || item.code;
+                    } else {
+                        owner = blockFor("tools");
+                        item = {
+                            name,
+                            source: event.source || "builtin",
+                            server: event.server || null,
+                            risk: Array.isArray(event.risk) ? event.risk : [],
+                            status: event.status || "ok",
+                            code: event.code || null,
+                        };
+                        owner.items.push(item);
+                    }
+                    if (typeof event.result === "string") item.result = event.result;
+                    if (Array.isArray(event.attachments) && event.attachments.length) item.attachments = event.attachments;
                 }
+                owner.el.replaceChildren(...owner.items.map(createToolBadge));
                 if (Array.isArray(event.attachments) && event.attachments.length) {
-                    item.attachments = event.attachments;
-                    const images = createToolImages(toolEvents);
-                    if (toolImages) toolImages.remove();
-                    toolImages = images;
-                    if (toolImages) toolActivity.after(toolImages);
+                    const images = createToolImages(owner.items, runChatId);
+                    if (owner.imagesEl) owner.imagesEl.remove();
+                    owner.imagesEl = images;
+                    if (images) owner.el.after(images);
                 }
                 if (event.approval_id && event.approval_id === currentApprovalId) hideApproval();
                 if (event.type === "tool_result" && name === "ask_user" && currentQuestionId) hideQuestion();
+                if (isActive()) scrollToBottom(false);
             };
 
             const updateBubble = (doneThinking = false) => {
-                const parsed = splitThinkTags(rawReply);
-                const fullThinking = [streamThinking, parsed.thinking].filter(Boolean).join("\n").trim();
-                const isThinkingNow = !doneThinking && (parsed.inProgress || (Boolean(streamThinking) && !parsed.answer));
-
-                if (fullThinking) {
-                    dots.remove();
-                    if (!thinkingBox) {
-                        thinkingBox = createThinkingElement(fullThinking, isThinkingNow);
-                        bubble.insertBefore(thinkingBox, answerEl);
-                    } else {
-                        const tc = thinkingBox.querySelector(".thinking-content");
-                        const tcAtBottom = tc.scrollHeight - tc.scrollTop - tc.clientHeight < 30;
-                        const prevScrollTop = tc.scrollTop;
-                        setMarkdown(tc, fullThinking);
-                        tc.scrollTop = tcAtBottom ? tc.scrollHeight : prevScrollTop;
-                        thinkingBox.classList.toggle("active", isThinkingNow);
-                        thinkingBox.querySelector(".thinking-label").textContent = isThinkingNow
-                            ? "Jarvis myśli"
-                            : "Proces myślenia";
-                    }
+                if (doneThinking) {
+                    blocks.forEach((block) => {
+                        if (block.kind !== "thinking") return;
+                        block.el.classList.remove("active");
+                        const label = block.el.querySelector(".thinking-label");
+                        if (label) label.textContent = "Proces myślenia";
+                    });
                 }
-
-                if (parsed.answer) {
-                    dots.remove();
-                    setMarkdown(answerEl, parsed.answer);
-                }
-                scrollToBottom(false);
+                if (isActive()) scrollToBottom(false);
             };
 
             const showError = (messageText) => {
                 failed = true;
+                run.error = true;
                 dots.remove();
                 const span = document.createElement("span");
                 span.className = "error";
@@ -3192,13 +4073,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
 
             const resetAnswerForRetry = () => {
                 rawReply = "";
-                streamThinking = "";
-                if (thinkingBox) {
-                    thinkingBox.remove();
-                    thinkingBox = null;
+                for (let index = blocks.length - 1; index >= 0; index -= 1) {
+                    const block = blocks[index];
+                    if (block.kind === "tools") continue;
+                    block.el.remove();
+                    blocks.splice(index, 1);
                 }
-                answerEl.textContent = "";
-                answerEl.classList.remove("no-answer");
             };
 
             try {
@@ -3206,12 +4086,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        chat_id: activeChatId,
+                        chat_id: runChatId || null,
                         message: text,
                         attachments: attachments.map((item) => item.id),
                         retry,
                     }),
-                    signal: controller.signal,
+                    signal: runController.signal,
                 });
                 if (!response.ok) {
                     const data = await response.json().catch(() => ({}));
@@ -3225,21 +4105,77 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 let buffer = "";
                 const handle = (event) => {
                     if (event.type === "chat_id") {
-                        activeChatId = event.id;
+                        const previousKey = pane.id;
+                        runChatId = event.id;
+                        // Draft pane (no real id yet) rekey to server-assigned id.
+                        if (previousKey === DRAFT) {
+                            const draftPane = panes.get(DRAFT);
+                            if (draftPane) {
+                                panes.delete(DRAFT);
+                                draftPane.id = event.id;
+                                draftPane.root.dataset.chatId = event.id;
+                                panes.set(event.id, draftPane);
+                                pane = draftPane;
+                                run.pane = pane;
+                                if (activeChatId === null) {
+                                    activeChatId = event.id;
+                                    pane.root.hidden = false;
+                                }
+                            }
+                        }
                         updateExportState();
                         refreshChats();
                     } else if (event.type === "thinking") {
-                        streamThinking += event.text;
-                        updateBubble(false);
+                        const block = blockFor("thinking");
+                        block.text += event.text;
+                        renderThinkingBlock(block);
+                        if (isActive()) scrollToBottom(false);
                     } else if (event.type === "token") {
                         rawReply += event.text;
-                        updateBubble(false);
+                        const block = blockFor("answer");
+                        block.text += event.text;
+                        const blockParsed = splitThinkTags(block.text);
+                        if (blockParsed.thinking) {
+                            // Fallback: myślenie zapisane inline w treści odpowiedzi
+                            // (backend nie emitował zdarzeń thinking).
+                            const index = blocks.indexOf(block);
+                            const prev = index > 0 ? blocks[index - 1] : null;
+                            if (prev && prev.kind === "thinking") {
+                                prev.text = prev.text ? `${prev.text}\n${blockParsed.thinking}` : blockParsed.thinking;
+                                renderThinkingBlock(prev);
+                            } else {
+                                insertThinkingBlockBefore(block, blockParsed.thinking);
+                            }
+                        }
+                        setMarkdown(block.el, blockParsed.answer);
+                        if (isActive()) scrollToBottom(false);
                     } else if (event.type === "tool_start" || event.type === "tool_result") {
                         updateToolActivity(event);
                     } else if (event.type === "approval_required") {
-                        showApproval(event, bubble);
+                        run.waiting = "approval";
+                        run.pendingEvent = event;
+                        run.pendingBubble = bubble;
+                        markPending(runChatId, "approval");
+                        if (isActive()) {
+                            showApproval(event, bubble);
+                        } else {
+                            // Kropka w listie + toast: zgoda potrzebna w czacie,
+                            // który użytkownik teraz nie ogląda.
+                            showToast(
+                                `Czat „${paneTitle(runChatId)}“ oczekuje na zgodę na użycie narzędzia ${event.tool}.`,
+                                "info",
+                                6000,
+                            );
+                        }
                     } else if (event.type === "user_input_required") {
-                        showQuestion(event);
+                        run.waiting = "question";
+                        run.pendingEvent = event;
+                        markPending(runChatId, "question");
+                        if (isActive()) {
+                            showQuestion(event);
+                        } else {
+                            showToast(`Czat „${paneTitle(runChatId)}“  zadaje pytanie: ${event.question}`, "info", 6000);
+                        }
                     } else if (event.type === "answer_reset") {
                         resetAnswerForRetry();
                     } else if (event.type === "warning") {
@@ -3247,11 +4183,14 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     } else if (event.type === "approval_pending" || event.type === "question_pending") {
                         // heartbeat; the modal is already visible
                     } else if (event.type === "ctx") {
-                        ctxUsage = {
+                        run.ctxUsage = {
                             used: Number(event.used) || 0,
                             total: Number(event.total) || 0,
                         };
-                        renderCtxMeter();
+                        if (isActive()) {
+                            ctxUsage = run.ctxUsage;
+                            renderCtxMeter();
+                        }
                     } else if (event.type === "stream_end") {
                         streamEndReason = event.reason || "error";
                     } else if (event.type === "done") {
@@ -3278,7 +4217,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                         }
                     });
                 }
-                await repairInvalidMermaidBlocks(bubble, activeChatId);
+                await repairInvalidMermaidBlocks(bubble, runChatId);
             } catch (error) {
                 if (error.name !== "AbortError") {
                     showError(error.message);
@@ -3293,43 +4232,79 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     }
                 }
             } finally {
-                const aborted = controller.signal.aborted;
-                const chatStillOpen = activeChatId !== null && bubble.isConnected;
+                const aborted = run.abortRequested || runController.signal.aborted;
+                const chatStillVisible = bubble.isConnected;
                 const interrupted = aborted || failed
                     || (streamEndReason && !["complete", "length"].includes(streamEndReason));
-                controller = null;
-                setStreaming(false);
-                if (aborted) {
-                    hideApproval();
-                    hideQuestion();
+                run.streaming = false;
+                run.waiting = null;
+                run.controller = null;
+                pane.run = null;
+                setPaneGenerating(pane.id, false);
+                if (pane.id === paneKey(activeChatId)) {
+                    setStreaming(false);
+                    controller = null;
                 }
+                markPending(pane.id, null);
+                run.waiting = null;
                 dots.remove();
-                if (chatStillOpen) {
+                if (chatStillVisible) {
                     updateBubble(true);
                     const finalParsed = splitThinkTags(rawReply);
                     if (interrupted) bubble.closest(".message")?.classList.add("interrupted");
+                    const usedTools = blocks.some((block) => block.kind === "tools" && block.items.length);
                     if (aborted) {
-                        if (!finalParsed.answer && !finalParsed.thinking && !streamThinking) {
+                        if (!finalParsed.answer && !finalParsed.thinking && !blocks.some((b) => b.kind === "thinking")) {
                             bubble.closest(".message")?.remove();
                         }
-                        renderStoppedDivider();
+                        if (pane.id === paneKey(activeChatId)) renderStoppedDivider(pane.stream);
                     } else if (!finalParsed.answer.trim() && !failed) {
-                        answerEl.classList.add("no-answer");
-                        answerEl.textContent = toolEvents.length
+                        const note = document.createElement("div");
+                        note.className = "answer-content no-answer";
+                        note.textContent = usedTools
                             ? "Model użył narzędzia, ale nie zwrócił odpowiedzi. Spróbuj ponownie."
                             : "(brak odpowiedzi)";
+                        bubble.append(note);
                     }
-                    if (interrupted) appendRetryAction();
-                    if (finalParsed.answer.trim() && !failed && !aborted && settings.tts_enabled && settings.audio_enabled !== false) {
+                    if (interrupted && pane.id === paneKey(activeChatId)) appendRetryAction(pane.stream);
+                    if (
+                        finalParsed.answer.trim() && !failed && !aborted
+                        && settings.tts_enabled && settings.audio_enabled !== false
+                        && pane.id === paneKey(activeChatId)
+                    ) {
                         api("/api/tts/speak", { method: "POST", body: JSON.stringify({ text: finalParsed.answer }) })
                             .catch((error) => { micStatus.textContent = `Błąd TTS: ${error.message}`; });
                     }
                 }
-                renderCtxMeter();
+                if (pane.id === paneKey(activeChatId) && !aborted && !failed) {
+                    // Użytkownik oglądał czat do końca - oznacz jako przeczytany.
+                    await markChatSeen(pane.id);
+                }
+                if (pane.id !== paneKey(activeChatId) && !aborted && !failed) {
+                    // Ukończono czat, który użytkownik teraz nie ogląda: toast +
+                    // nieprzeczytana kropka po prawej side listy czatów.
+                    run.finishedUnseen = true;
+                    unreadChats.add(pane.id);
+                    showToast(
+                        `Zakończono odpowiedź w czacie „${paneTitle(pane.id)}“ - kliknij w historii, aby ją zobaczyć.`,
+                        "success",
+                        5200,
+                    );
+                }
+                if (isActive()) {
+                    ctxUsage = run.ctxUsage;
+                    renderCtxMeter();
+                }
                 await refreshChats();
+                await refreshChatMeta();
             }
         }
 
+        function paneTitle(chatId) {
+            const found = chats.find((c) => c.id === chatId);
+            if (found) return found.title;
+            return NEW_CHAT_TITLE;
+        }
         function formatCtxTokens(n) {
             const value = Math.round(Number(n) || 0);
             if (value >= 1000) {
@@ -3375,10 +4350,8 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         composer.addEventListener("submit", (event) => {
             event.preventDefault();
             if (streaming) {
-                controller?.abort();
+                stopGeneration(activeChatId);
                 stopVoice();
-                hideApproval();
-                hideQuestion();
                 return;
             }
             const text = promptInput.value.trim();
@@ -3387,6 +4360,10 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 return;
             }
             if (!text && !pendingAttachments.length) return;
+            if (chatIsGenerating(activeChatId)) {
+                showToast("W tym czacie trwa już generowanie - poczekaj lub otwórz inny czat.", "info", 4000);
+                return;
+            }
             const attachments = takePendingAttachments();
             promptInput.value = "";
             autoResizePrompt();
@@ -3403,7 +4380,45 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             }
         });
 
+        let wakeWordRunning = false;
+        let wakeWordState = "idle";
+        let micAutoStopTimer = null;
+        let voiceEventSource = null;
+
+        function clearMicAutoStop() {
+            if (micAutoStopTimer) {
+                clearTimeout(micAutoStopTimer);
+                micAutoStopTimer = null;
+            }
+        }
+
+        function updateWakeWordUI(status = null) {
+            if (status && typeof status === "object") {
+                if (typeof status.running === "boolean") wakeWordRunning = status.running;
+                if (typeof status.state === "string") wakeWordState = status.state;
+            }
+            const btn = $("wake-word-toggle");
+            const label = $("wake-word-label");
+            const checkbox = $("wake-word-enabled");
+            if (checkbox) checkbox.checked = Boolean(wakeWordRunning);
+            if (!btn || !label) return;
+            const audioOff = settings.audio_enabled === false;
+            btn.style.display = audioOff ? "none" : "inline-flex";
+            btn.classList.toggle("active", wakeWordRunning && wakeWordState !== "recording");
+            btn.classList.toggle("recording", wakeWordRunning && wakeWordState === "recording");
+            if (!wakeWordRunning) {
+                label.textContent = "Hey Jarvis: OFF";
+            } else if (wakeWordState === "recording") {
+                label.textContent = "Słucham…";
+            } else if (wakeWordState === "transcribing") {
+                label.textContent = "Rozpoznaję…";
+            } else {
+                label.textContent = "Hey Jarvis: ON";
+            }
+        }
+
         function resetMic() {
+            clearMicAutoStop();
             recording = false;
             micButton.classList.remove("listening");
             const audioOff = settings.audio_enabled === false;
@@ -3414,6 +4429,132 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             micStatus.textContent = "";
         }
 
+        async function executeVoiceCommand(command) {
+            if (!command || !command.matched) return false;
+            if (command.authorized === false || command.action === "unauthorized") {
+                const msg = command.message || "Odrzucono komendę: brak autoryzacji głosowej.";
+                micStatus.textContent = msg;
+                showToast(msg, "error");
+                return true;
+            }
+            const action = command.action;
+            const notify = (text, kind = "info") => {
+                micStatus.textContent = text;
+                showToast(text, kind, 3000);
+            };
+            if (action === "stop_tts") {
+                if (!command.executed_on_server) await stopVoice();
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                notify(command.message || "Zatrzymano odtwarzanie głosu.", "success");
+            } else if (action === "stop_generation") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                }
+                await stopVoice();
+                notify("Przerwano generowanie odpowiedzi.", "success");
+            } else if (action === "new_chat") {
+                if (streaming) {
+                    controller?.abort();
+                    hideApproval();
+                    hideQuestion();
+                    await stopVoice();
+                    newChat(true);
+                } else {
+                    newChat();
+                }
+                notify("Rozpoczęto nową rozmowę.", "success");
+            } else if (action === "tts_on" || action === "tts_off") {
+                const enabled = action === "tts_on";
+                settings.tts_enabled = enabled;
+                const checkbox = $("tts-enabled");
+                if (checkbox) checkbox.checked = enabled;
+                if (!command.executed_on_server) {
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ tts_enabled: enabled }),
+                    }).catch(() => {});
+                }
+                notify(
+                    command.message || (enabled ? "Włączono czytanie odpowiedzi." : "Wyłączono czytanie odpowiedzi."),
+                    "success"
+                );
+            } else if (action === "theme_dark" || action === "theme_light" || action === "theme_toggle") {
+                const current = document.documentElement.getAttribute("data-theme");
+                const target = action === "theme_toggle"
+                    ? (current === "dark" ? "light" : "dark")
+                    : (action === "theme_dark" ? "dark" : "light");
+                applyTheme(target, true);
+                notify(target === "dark" ? "Włączono motyw ciemny." : "Włączono motyw jasny.", "success");
+            } else if (action === "open_settings") {
+                activateView("settings");
+                notify("Otwarto ustawienia.");
+            } else if (action === "open_chat") {
+                activateView("chat");
+                notify("Powrót do rozmowy.");
+            } else if (action === "retry_response") {
+                if (activeChatId && !streaming) {
+                    notify("Ponawiam odpowiedź…");
+                    await retryLastResponse();
+                } else {
+                    notify("Brak przerwanej lub aktywnej odpowiedzi do ponowienia.");
+                }
+            } else if (action === "start_listening") {
+                if (!wakeWordRunning && settings.audio_enabled !== false) {
+                    try {
+                        const st = await api("/api/voice/wakeword/start", { method: "POST" });
+                        updateWakeWordUI(st);
+                        notify("Włączono wybudzanie głosowe („Hey Jarvis”).", "success");
+                    } catch (_err) {
+                        if (!recording) micButton.click();
+                    }
+                } else if (!recording && settings.audio_enabled !== false) {
+                    micButton.click();
+                } else {
+                    notify("Mikrofon już nasłuchuje.");
+                }
+            } else if (action === "stop_listening") {
+                if (wakeWordRunning) {
+                    await api("/api/voice/wakeword/stop", { method: "POST" }).catch(() => {});
+                    updateWakeWordUI({ running: false, state: "idle" });
+                    notify("Zatrzymano nasłuchiwanie głosowe.", "success");
+                } else if (recording) {
+                    micButton.click();
+                } else {
+                    notify("Nasłuchiwanie jest wyłączone.");
+                }
+            } else if (action === "approval_allow" || action === "approval_allow_session" || action === "approval_deny") {
+                if (currentApprovalId) {
+                    let decision = "deny";
+                    let label = "Odmówiono użycia narzędzia.";
+                    if (action === "approval_allow") {
+                        decision = "allow_once";
+                        label = "Zezwolono na użycie narzędzia.";
+                    } else if (action === "approval_allow_session") {
+                        const sessionHidden = Boolean($("approval-session")?.hidden);
+                        decision = sessionHidden ? "allow_once" : "allow_session";
+                        label = sessionHidden
+                            ? "Zezwolono jednorazowo (zgoda w sesji niedostępna dla tego narzędzia)."
+                            : "Zezwolono na narzędzie w tej sesji.";
+                    }
+                    await resolveApproval(decision);
+                    notify(label, decision === "deny" ? "info" : "success");
+                } else {
+                    notify("Brak oczekującej zgody na narzędzie.");
+                }
+            } else if (action === "exit_app") {
+                notify("Komenda wyjścia z aplikacji działa wyłącznie w trybie CLI.");
+            } else {
+                return false;
+            }
+            return true;
+        }
+
         micButton.addEventListener("click", async () => {
             if (!recording) {
                 try {
@@ -3422,7 +4563,15 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                     micButton.classList.add("listening");
                     micIcon.className = "ph-fill ph-record";
                     micButton.setAttribute("aria-pressed", "true");
-                    micStatus.textContent = "Nagrywanie… kliknij ponownie, aby zakończyć";
+                    const maxSeconds = Math.max(5, Math.min(300, Number(settings.stt_max_seconds || 60)));
+                    micStatus.textContent = `Nagrywanie… kliknij ponownie, aby zakończyć (limit ${maxSeconds}s)`;
+                    clearMicAutoStop();
+                    micAutoStopTimer = setTimeout(() => {
+                        if (recording) {
+                            showToast(`Zatrzymano nagrywanie (limit ${maxSeconds} s).`, "info", 3000);
+                            micButton.click();
+                        }
+                    }, maxSeconds * 1000);
                 } catch (error) {
                     micStatus.textContent = error.message;
                 }
@@ -3431,8 +4580,12 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             resetMic();
             micStatus.textContent = "Rozpoznawanie mowy…";
             try {
-                const { text } = await api("/api/stt/stop", { method: "POST" });
+                const { text, command } = await api("/api/stt/stop", { method: "POST" });
                 micStatus.textContent = "";
+                if (command && command.matched) {
+                    await executeVoiceCommand(command);
+                    return;
+                }
                 if (!text || !text.trim()) {
                     micStatus.textContent = "Nie rozpoznano mowy.";
                     return;
@@ -3446,22 +4599,199 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             }
         });
 
+        async function toggleWakeWord() {
+            if (settings.audio_enabled === false) return;
+            const btn = $("wake-word-toggle");
+            if (btn) btn.disabled = true;
+            try {
+                if (wakeWordRunning) {
+                    const st = await api("/api/voice/wakeword/stop", { method: "POST" });
+                    updateWakeWordUI(st);
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ wake_word_enabled: false }),
+                    }).catch(() => {});
+                    settings.wake_word_enabled = false;
+                    showToast("Wyłączono wybudzanie głosowe.", "info", 2500);
+                } else {
+                    const st = await api("/api/voice/wakeword/start", { method: "POST" });
+                    updateWakeWordUI(st);
+                    await api("/api/settings", {
+                        method: "PUT",
+                        body: JSON.stringify({ wake_word_enabled: true }),
+                    }).catch(() => {});
+                    settings.wake_word_enabled = true;
+                    showToast("Nasłuchuję słowa wybudzającego („Hey Jarvis”)…", "success", 3000);
+                }
+            } catch (error) {
+                updateWakeWordUI({ running: false, state: "idle" });
+                showToast(error.message, "error", 5000);
+                micStatus.textContent = error.message;
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        $("wake-word-toggle").addEventListener("click", toggleWakeWord);
+
+        function connectVoiceEvents() {
+            if (settings.audio_enabled === false || typeof window.EventSource !== "function") return;
+            if (voiceEventSource) {
+                voiceEventSource.close();
+                voiceEventSource = null;
+            }
+            const source = new EventSource("/api/voice/events");
+            voiceEventSource = source;
+            source.onmessage = async (event) => {
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                } catch (_err) {
+                    return;
+                }
+                if (!data || !data.type) return;
+                if (data.type === "status") {
+                    updateWakeWordUI(data);
+                } else if (data.type === "wake_word_detected") {
+                    updateWakeWordUI({ running: true, state: "recording" });
+                    micButton.classList.add("listening");
+                    micStatus.textContent = "Wybudzono („Hey Jarvis”) — mów teraz…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Wybudzono („Hey Jarvis”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…");
+                    }
+                    showToast("Wybudzono: Hey Jarvis", "info", 2000);
+                } else if (data.type === "recording_started") {
+                    updateWakeWordUI({ running: true, state: "recording" });
+                    micButton.classList.add("listening");
+                    micStatus.textContent = "Nagrywanie komendy (zakończy się po ciszy)…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Nagrywanie decyzji… powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”.");
+                    }
+                } else if (data.type === "transcribing") {
+                    updateWakeWordUI({ running: true, state: "transcribing" });
+                    micButton.classList.remove("listening");
+                    micStatus.textContent = "Rozpoznawanie mowy…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Rozpoznawanie decyzji…");
+                    }
+                } else if (data.type === "command_executed") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({
+                        running: data.command?.action === "stop_listening" ? false : true,
+                        state: data.command?.action === "stop_listening" ? "idle" : "listening",
+                    });
+                    if (data.command?.action === "stop_listening") settings.wake_word_enabled = false;
+                    await executeVoiceCommand(data.command);
+                } else if (data.type === "transcript_ready") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    micStatus.textContent = "";
+                    const text = String(data.text || "").trim();
+                    if (!text) return;
+                    if (currentApprovalId) {
+                        const norm = text
+                            .toLowerCase()
+                            .replace(/ł/g, "l")
+                            .normalize("NFD")
+                            .replace(/[\u0300-\u036f]/g, "")
+                            .replace(/[^\w\s]/g, " ")
+                            .replace(/\s+/g, " ")
+                            .trim();
+                        if (/^(hej|hey|hay|hi|ej)?\s*(jarvis|dzarwis|jarwis|garvis)$/.test(norm)) {
+                            setModalWarning($("approval-status"), "Wybudzono („Hey Jarvis”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…");
+                            api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+                            return;
+                        }
+                        if (norm.includes("w sesji") || norm.includes("session")) {
+                            await executeVoiceCommand({ matched: true, action: "approval_allow_session" });
+                            return;
+                        }
+                        const hasNeg = /\b(nie|odm\w*|odrzuc\w*|anuluj\w*|deny|reject|decline|refuse|no)\b/.test(norm);
+                        const hasAllow = /\b([zcs]ezw\w*|pozw\w*|akcept\w*|zatwierdz\w*|zgadzam\w*|zgoda|potwierdz\w*|tak|allow|approve|accept|confirm|yes)\b/.test(norm);
+                        if (hasAllow && !hasNeg) {
+                            await executeVoiceCommand({ matched: true, action: "approval_allow" });
+                            return;
+                        }
+                        if (hasNeg) {
+                            await executeVoiceCommand({ matched: true, action: "approval_deny" });
+                            return;
+                        }
+                        if (approvalVoiceRetries < 3) {
+                            approvalVoiceRetries += 1;
+                            setModalWarning($("approval-status"), `Nie rozpoznano („${text}”) — powiedz „zezwól raz”, „zezwól w sesji” lub „odmów”…`);
+                            api("/api/voice/wakeword/trigger", { method: "POST" }).catch(() => {});
+                        } else {
+                            setModalWarning($("approval-status"), `Nie rozpoznano („${text}”) — powiedz „Hey Jarvis” lub kliknij przycisk powyżej.`);
+                        }
+                        return;
+                    }
+                    if (currentView !== "chat") activateView("chat");
+                    promptInput.value = (promptInput.value + " " + text).trim();
+                    autoResizePrompt();
+                    if (streaming) {
+                        showToast("Model nadal odpowiada — tekst wpisano w pole wiadomości (powiedz „przerwij”, aby zatrzymać).", "info", 4000);
+                        return;
+                    }
+                    composer.requestSubmit();
+                } else if (data.type === "auth_rejected") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    const msg = data.command?.message || "Odrzucono komendę: brak autoryzacji głosowej.";
+                    micStatus.textContent = msg;
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), msg);
+                    }
+                    showToast(msg, "error");
+                } else if (data.type === "no_speech") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: true, state: "listening" });
+                    micStatus.textContent = "Nie usłyszano komendy — czekam na „Hey Jarvis”…";
+                    if (currentApprovalId) {
+                        setModalWarning($("approval-status"), "Nie usłyszano decyzji — powiedz „Hey Jarvis” i swoją decyzję, albo kliknij przycisk powyżej.");
+                    }
+                } else if (data.type === "error") {
+                    micButton.classList.remove("listening");
+                    updateWakeWordUI({ running: wakeWordRunning, state: wakeWordRunning ? "listening" : "idle" });
+                    if (data.message) {
+                        micStatus.textContent = data.message;
+                        showToast(data.message, "error");
+                    }
+                }
+            };
+        }
+
         $("stop-voice").addEventListener("click", stopVoice);
 
         function activateView(view) {
             const chat = view === "chat";
+            const mcp = view === "mcp";
+            const tools = view === "tools";
+            const settingsView = view === "settings";
             currentView = view;
+            if (chat) rememberPaneScroll();
             messages.style.display = chat ? "flex" : "none";
             composerWrap.style.display = chat ? "flex" : "none";
-            $("settings").style.display = chat ? "none" : "block";
+            $("settings").style.display = settingsView ? "block" : "none";
+            $("mcp-panel").style.display = mcp ? "block" : "none";
+            $("tools-panel").style.display = tools ? "block" : "none";
             chatNav.classList.toggle("active", chat);
-            settingsNav.classList.toggle("active", !chat);
+            mcpNav.classList.toggle("active", mcp);
+            toolsNav.classList.toggle("active", tools);
+            settingsNav.classList.toggle("active", settingsView);
             const floatContainer = $("top-right-float");
             if (floatContainer) floatContainer.hidden = chat;
+            updateFloatSaveButton();
             renderCtxMeter();
             if (chat) {
+                restorePaneScroll();
                 const active = chats.find((item) => item.id === activeChatId);
                 setTitle(active ? active.title : NEW_CHAT_TITLE);
+            } else if (mcp) {
+                setTitle("MCP");
+                loadMcpServers();
+            } else if (tools) {
+                setTitle("Narzędzia");
+                loadTools();
             } else {
                 setTitle("Ustawienia");
                 loadModels();
@@ -3471,6 +4801,8 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         }
 
         chatNav.addEventListener("click", () => activateView("chat"));
+        mcpNav.addEventListener("click", () => activateView("mcp"));
+        toolsNav.addEventListener("click", () => activateView("tools"));
         settingsNav.addEventListener("click", () => activateView("settings"));
         $("new-chat").addEventListener("click", newChat);
 
@@ -3589,7 +4921,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
                 const effective = tool.policy ? ` · obecnie: ${tool.policy}` : "";
                 source.textContent = (tool.source === "mcp"
                     ? `MCP · ${tool.server || "serwer"}`
-                    : "narzędzie") + effective;
+                    : (tool.source === "application" ? `Aplikacja · ${tool.server || "zewnętrzna"}` : "narzędzie")) + effective;
                 meta.append(name, source);
                 row.append(meta);
                 (tool.risk || []).forEach((label) => row.append(riskChip(label)));
@@ -3649,6 +4981,480 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
         }
 
         $("save-tool-policies").addEventListener("click", saveToolPolicies);
+
+        // ===== Serwery MCP (oddzielna zakłada w panelu bocznym) =====
+        let mcpServers = [];
+        let mcpConfig = { path: "", exists: false, editable: false, writable: false, source: "" };
+        let mcpRiskLabels = ["read", "write", "destructive", "external"];
+        let mcpDefaults = { timeout_s: 8, startup_timeout_s: 20 };
+        let mcpEditing = null;   // nazwa edytowanego serwer albo "__new__"
+        let mcpBusy = false;
+
+        function setMcpError(message) {
+            const el = $("mcp-error");
+            if (!el) return;
+            el.textContent = message || "";
+            el.hidden = !message;
+        }
+
+        function setMcpStatus(message) {
+            const el = $("mcp-status");
+            if (el) el.textContent = message || "";
+        }
+
+        function setMcpBusy(value) {
+            mcpBusy = value;
+            document.querySelectorAll("#mcp-server-list button, #mcp-form button").forEach((button) => {
+                button.disabled = value;
+            });
+        }
+
+        function lineList(textarea) {
+            return (textarea.value || "")
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean);
+        }
+
+        function keyValueList(textarea) {
+            const map = {};
+            lineList(textarea).forEach((line) => {
+                const index = line.indexOf("=");
+                if (index <= 0) return;
+                map[line.slice(0, index).trim()] = line.slice(index + 1).trim();
+            });
+            return map;
+        }
+
+        async function loadMcpServers() {
+            setMcpError("");
+            try {
+                const data = await api("/api/mcp/servers");
+                mcpServers = data.servers || [];
+                mcpConfig = data.config || {};
+                if (Array.isArray(data.risk_labels) && data.risk_labels.length) {
+                    mcpRiskLabels = data.risk_labels;
+                }
+                if (data.defaults) mcpDefaults = data.defaults;
+                const pathEl = $("mcp-config-path");
+                if (pathEl) pathEl.textContent = mcpConfig.path || "(brak pliku)";
+                renderMcpServers();
+            } catch (error) {
+                mcpServers = [];
+                renderMcpServers();
+                setMcpError(error.message);
+            }
+        }
+
+        function mcpState(server) {
+            if (server.error) return { cls: "err", text: "Błąd konfiguracji", title: server.error };
+            if (server.connected) return { cls: "on", text: "Połączony", title: "Transport MCP działa" };
+            if (server.enabled) return { cls: "off", text: "Nie połączone", title: "Włączony, ale bez aktywnej sesji" };
+            return { cls: "off", text: "Wyłączony", title: "Wyłączony w konfiguracji" };
+        }
+
+        function mcpTarget(server) {
+            if (server.transport === "http") return server.url || "(brak URL)";
+            return [server.command, ...(server.args || [])].filter(Boolean).join(" ") || "(brak polecenia)";
+        }
+
+        function toolBucket(server, tool) {
+            if ((server.deny || []).includes(tool)) return "deny";
+            if ((server.ask || []).includes(tool)) return "ask";
+            if (server.allow_all_tools) return "allow";
+            if ((server.allow || []).includes(tool)) return "allow";
+            return "unlisted";
+        }
+
+        function renderMcpToolPolicies(container, server) {
+            container.replaceChildren();
+            const names = server.connected ? (server.remote_tools || []) : (server.tools || server.remote_tools || []);
+            if (!names.length) {
+                const note = document.createElement("p");
+                note.className = "mcp-meta";
+                note.textContent = server.connected
+                    ? "Serwer nie udostępnia żadnych narzędzi."
+                    : "Zdalne narzędzia pojawią się po połączeniu.";
+                container.append(note);
+                return;
+            }
+            names.forEach((tool) => {
+                const row = document.createElement("div");
+                row.className = "mcp-tool-policy";
+                const label = document.createElement("span");
+                label.textContent = tool;
+                label.title = `${server.name}/${tool}`;
+                const select = document.createElement("select");
+                select.setAttribute("aria-label", `Polityka dla ${server.name}/${tool}`);
+                [["allow", "dozwol"], ["ask", "pytaj"], ["deny", "blokuj"], ["unlisted", "(poza list)"]]
+                    .forEach(([value, text]) => {
+                        const option = document.createElement("option");
+                        option.value = value;
+                        option.textContent = text;
+                        select.append(option);
+                    });
+                select.value = toolBucket(server, tool);
+                select.addEventListener("change", () => {
+                    setMcpToolPolicy(server.name, tool, select.value === "unlisted" ? "deny" : select.value);
+                });
+                row.append(label, select);
+                container.append(row);
+            });
+        }
+
+        function renderMcpServers() {
+            const list = $("mcp-server-list");
+            if (!list) return;
+            list.replaceChildren();
+            if (!mcpServers.length) {
+                const empty = document.createElement("p");
+                empty.className = "mcp-empty";
+                empty.textContent = mcpConfig.exists
+                    ? "Plik konfiguracji jest poprawny, ale nie zawiera żadnych serwerów."
+                    : "Nie ma jeszcze żadnych serwerów MCP. Dodaj pierwszy, aby agent mógł używać zdalnych narzędzi.";
+                list.append(empty);
+                return;
+            }
+            mcpServers.forEach((server) => {
+                const card = document.createElement("div");
+                card.className = "mcp-card";
+                card.dataset.server = server.name;
+
+                const head = document.createElement("div");
+                head.className = "mcp-card-head";
+                const state = mcpState(server);
+                const dot = document.createElement("span");
+                dot.className = `mcp-state-dot ${state.cls}`;
+                dot.title = state.title;
+                const name = document.createElement("span");
+                name.className = "mcp-name";
+                name.textContent = server.name;
+                const badge = document.createElement("span");
+                badge.className = `mcp-state-badge ${state.cls}`;
+                badge.textContent = state.text;
+                head.append(dot, name, badge);
+                card.append(head);
+
+                const meta = document.createElement("p");
+                meta.className = "mcp-meta";
+                meta.textContent = [
+                    `transport: ${server.transport || "stdio"}`,
+                    `timeout: ${server.timeout_s}s / start: ${server.startup_timeout_s}s`,
+                    `ryzyko: ${(server.risk || ["external"]).join(", ")}`,
+                ].join(" · ");
+                const target = document.createElement("p");
+                target.className = "mcp-meta";
+                const code = document.createElement("code");
+                code.textContent = mcpTarget(server);
+                target.append(code);
+                card.append(meta, target);
+
+                if (server.error) {
+                    const err = document.createElement("p");
+                    err.className = "mcp-error";
+                    err.textContent = server.error;
+                    card.append(err);
+                }
+
+                const actions = document.createElement("div");
+                actions.className = "mcp-actions";
+                const mk = (text, action, cls = "") => {
+                    const b = document.createElement("button");
+                    b.type = "button";
+                    b.textContent = text;
+                    b.dataset.action = action;
+                    if (cls) b.className = cls;
+                    return b;
+                };
+                actions.append(
+                    mk(server.enabled ? "Wyłącz" : "Włącz", "toggle"),
+                    mk(server.connected ? "Rozłącz" : "Polaćcz", "link"),
+                    mk("Edytuj", "edit"),
+                    mk("Usuń", "remove", "danger")
+                );
+                card.append(actions);
+
+                const tools = document.createElement("div");
+                tools.className = "mcp-tools";
+                card.append(tools);
+                renderMcpToolPolicies(tools, server);
+                list.append(card);
+            });
+        }
+
+        async function setMcpToolPolicy(serverName, tool, bucket) {
+            setMcpError("");
+            try {
+                const data = await api(`/api/mcp/servers/${encodeURIComponent(serverName)}/tools/policy`, {
+                    method: "POST",
+                    body: JSON.stringify({ bucket, tool }),
+                });
+                mcpServers = data.servers || [];
+                renderMcpServers();
+                setMcpStatus(`Zapisano politykę „${bucket}” dla ${serverName}/${tool}.`);
+                await loadTools();
+            } catch (error) {
+                setMcpError(error.message);
+                await loadMcpServers();
+            }
+        }
+
+        function normalizeMcpEntry(server) {
+            // Raw entry from the config file uses `tools: {allow|deny|ask}` (or a
+            // plain list); the UI works with three separate arrays.
+            const tools = server.tools ?? {};
+            const list = Array.isArray(tools) ? { allow: tools } : (tools || {});
+            const allow = Array.isArray(list.allow) ? list.allow.map(String) : [];
+            return {
+                ...server,
+                allow_all_tools: server.allow_all_tools ?? allow.includes("*"),
+                allow: allow.filter((item) => item !== "*"),
+                deny: Array.isArray(list.deny) ? list.deny.map(String) : (server.deny || []),
+                ask: Array.isArray(list.ask) ? list.ask.map(String) : (server.ask || []),
+            };
+        }
+
+        function openMcpForm(server) {
+            const form = $("mcp-form");
+            if (!form) return;
+            form.hidden = false;
+            mcpEditing = server ? server.name : "__new__";
+            $("mcp-name").value = server ? server.name : "";
+            $("mcp-transport").value = server ? (server.transport || "stdio") : "stdio";
+            $("mcp-command").value = server ? (server.command || "") : "${PYTHON}";
+            $("mcp-args").value = server ? (server.args || []).join("\n") : "";
+            $("mcp-url").value = server ? (server.url || "") : "";
+            $("mcp-cwd").value = server ? (server.cwd || "") : "${PROJECT_ROOT}";
+            $("mcp-timeout").value = server ? (server.timeout_s ?? mcpDefaults.timeout_s) : mcpDefaults.timeout_s;
+            $("mcp-startup-timeout").value = server
+                ? (server.startup_timeout_s ?? mcpDefaults.startup_timeout_s)
+                : mcpDefaults.startup_timeout_s;
+            $("mcp-enabled").checked = server ? Boolean(server.enabled) : true;
+            $("mcp-allow-all").checked = Boolean(server?.allow_all_tools);
+            $("mcp-allow").value = server ? (server.allow || []).join("\n") : "";
+            $("mcp-deny").value = server ? (server.deny || []).join("\n") : "";
+            $("mcp-ask").value = server ? (server.ask || []).join("\n") : "";
+            const envInput = $("mcp-env");
+            const headerInput = $("mcp-headers-env");
+            envInput.value = "";
+            headerInput.value = "";
+            envInput.placeholder = server?.env_keys?.length
+                ? `Zachowane: ${server.env_keys.join(", ")} (wpisz, aby zastąpić)`
+                : "KEY=wartość";
+            headerInput.placeholder = server?.header_keys?.length
+                ? `Zachowane: ${server.header_keys.map((h) => `${h}=VAR`).join(", ")}`
+                : "Authorization=MY_MCP_TOKEN";
+            const riskSelect = $("mcp-risk");
+            riskSelect.replaceChildren();
+            mcpRiskLabels.forEach((label) => {
+                const option = document.createElement("option");
+                option.value = label;
+                option.textContent = label;
+                option.selected = server ? (server.risk || []).includes(label) : label === "external";
+                riskSelect.append(option);
+            });
+            $("mcp-form-hint").textContent = server ? "Edycja: " + server.name : "Nowy serwer MCP";
+            syncMcpFormTransport();
+            updateFloatSaveButton();
+            $("mcp-name").focus();
+        }
+
+        function closeMcpForm() {
+            const form = $("mcp-form");
+            if (form) form.hidden = true;
+            mcpEditing = null;
+            updateFloatSaveButton();
+        }
+
+        function syncMcpFormTransport() {
+            const transport = $("mcp-transport").value;
+            const http = String(transport).startsWith("http");
+            $("mcp-command").disabled = http;
+            $("mcp-args").disabled = http;
+            $("mcp-cwd").disabled = http;
+            $("mcp-env").disabled = http;
+            $("mcp-url").disabled = !http;
+            $("mcp-headers-env").disabled = !http;
+        }
+
+        function mcpFormPayload() {
+            const transport = $("mcp-transport").value;
+            const payload = {
+                name: $("mcp-name").value.trim(),
+                transport,
+                enabled: $("mcp-enabled").checked,
+                timeout_s: parseFloat($("mcp-timeout").value) || mcpDefaults.timeout_s,
+                startup_timeout_s: parseFloat($("mcp-startup-timeout").value) || mcpDefaults.startup_timeout_s,
+                risk: Array.from($("mcp-risk").selectedOptions).map((option) => option.value),
+                tools: {
+                    allow: $("mcp-allow-all").checked ? ["*"] : lineList($("mcp-allow")),
+                    deny: lineList($("mcp-deny")),
+                    ask: lineList($("mcp-ask")),
+                },
+            };
+            const command = $("mcp-command").value.trim();
+            const url = $("mcp-url").value.trim();
+            const cwd = $("mcp-cwd").value.trim();
+            const env = keyValueList($("mcp-env"));
+            const headers = keyValueList($("mcp-headers-env"));
+            if (String(transport).startsWith("http")) {
+                payload.url = url;
+                if (Object.keys(headers).length) payload.headers_env = headers;
+            } else {
+                if (command) payload.command = command;
+                payload.args = lineList($("mcp-args"));
+                if (cwd) payload.cwd = cwd;
+                if (Object.keys(env).length) payload.env = env;
+            }
+            return payload;
+        }
+
+        async function saveMcpServer() {
+            if (mcpBusy) return;
+            setMcpError("");
+            const payload = mcpFormPayload();
+            if (!payload.name) {
+                setMcpError("Każdy serwer MCP musi mieć nazwę.");
+                return;
+            }
+            setMcpBusy(true);
+            const isNew = mcpEditing === "__new__" || !mcpEditing;
+            try {
+                const data = await api(
+                    isNew ? "/api/mcp/servers" : `/api/mcp/servers/${encodeURIComponent(mcpEditing)}`,
+                    { method: isNew ? "POST" : "PUT", body: JSON.stringify(payload) }
+                );
+                mcpServers = data.servers || [];
+                renderMcpServers();
+                closeMcpForm();
+                const saved = (data.servers || []).find((s) => s.name === payload.name) || {};
+                setMcpStatus(
+                    `Zapisano „${payload.name}”: ${saved.connected ? "połączenie ustanowione." : "walidacja OK, ale połączenie nieudane."}`
+                );
+                showToast(`Zapisano konfigurację MCP „${payload.name}”.`, "success", 3500);
+                await loadTools();
+            } catch (error) {
+                setMcpError(error.message);
+            } finally {
+                setMcpBusy(false);
+            }
+        }
+
+        async function confirmMcpDelete(message, extra) {
+            const modal = $("confirm-modal");
+            if (!modal) return window.confirm(message);
+            $("confirm-title").textContent = "Usuń serwer MCP?";
+            $("confirm-desc").textContent = message;
+            const warning = $("confirm-warning");
+            warning.textContent = extra || "";
+            warning.style.display = extra ? "block" : "none";
+            return new Promise((resolve) => {
+                const close = (result) => {
+                    modal.classList.remove("open");
+                    $("confirm-ok").onclick = null;
+                    $("confirm-cancel").onclick = null;
+                    modal.onclick = null;
+                    $("confirm-ok").textContent = "Usuw czat";
+                    resolve(result);
+                };
+                $("confirm-ok").onclick = () => close(true);
+                $("confirm-cancel").onclick = () => close(false);
+                modal.onclick = (e) => { if (e.target === modal) close(false); };
+                modal.classList.add("open");
+            });
+        }
+
+        async function mcpCardAction(button) {
+            if (mcpBusy) return;
+            const card = button.closest(".mcp-card");
+            if (!card) return;
+            const name = card.dataset.server;
+            const action = button.dataset.action;
+            setMcpError("");
+            setMcpStatus("");
+            if (action === "edit") {
+                const server = mcpServers.find((s) => s.name === name) || { name };
+                try {
+                    const data = await api(`/api/mcp/servers/${encodeURIComponent(name)}`);
+                    openMcpForm(normalizeMcpEntry({ ...server, ...(data.server || {}) }));
+                } catch (error) {
+                    setMcpError(error.message);
+                }
+                return;
+            }
+            setMcpBusy(true);
+            try {
+                if (action === "remove") {
+                    const generating = panes.get(name)?.run?.streaming;
+                    const confirmed = await confirmMcpDelete(
+                        `Usunąć serwer MCP „${name}”?`,
+                        generating
+                            ? "Zdalne narzędzia tego serweru są teraz używane w generowaniu odpowiedzi."
+                            : "Usunięcie nie odwołuje już wysłanych tool-calls."
+                    );
+                    if (!confirmed) return;
+                    const data = await api(`/api/mcp/servers/${encodeURIComponent(name)}`, { method: "DELETE" });
+                    mcpServers = data.servers || [];
+                    setMcpStatus(`Usunięto „${name}”.`);
+                } else if (action === "toggle") {
+                    const server = mcpServers.find((s) => s.name === name);
+                    const data = await api(`/api/mcp/servers/${encodeURIComponent(name)}/enabled`, {
+                        method: "POST",
+                        body: JSON.stringify({ enabled: !server?.enabled }),
+                    });
+                    mcpServers = data.servers || [];
+                    setMcpStatus(data.enabled ? `Włączono „${name}”.` : `Wyłączono „${name}”.`);
+                } else if (action === "link") {
+                    const server = mcpServers.find((s) => s.name === name);
+                    const data = await api(`/api/mcp/servers/${encodeURIComponent(name)}/action`, {
+                        method: "POST",
+                        body: JSON.stringify({ action: server?.connected ? "disconnect" : "connect" }),
+                    });
+                    mcpServers = data.servers || [];
+                    setMcpStatus(server?.connected ? `Rozłączono „${name}”.` : `Podłączono „${name}”.`);
+                }
+                renderMcpServers();
+                await loadTools();
+            } catch (error) {
+                setMcpError(error.message);
+                await loadMcpServers();
+            } finally {
+                setMcpBusy(false);
+            }
+        }
+
+        $("mcp-server-list")?.addEventListener("click", (event) => {
+            const button = event.target.closest("button[data-action]");
+            if (button) mcpCardAction(button);
+        });
+        $("mcp-add-button")?.addEventListener("click", () => {
+            if (!mcpConfig.editable && !mcpConfig.writable) {
+                setMcpError("Nie można zapisywać konfiguracji MCP (brak pakietu `mcp` lub flaga --no-mcp).");
+                return;
+            }
+            openMcpForm(null);
+        });
+        $("mcp-refresh-button")?.addEventListener("click", loadMcpServers);
+        $("mcp-reload-button")?.addEventListener("click", async () => {
+            setMcpBusy(true);
+            try {
+                const data = await api("/api/mcp/reload", { method: "POST" });
+                mcpServers = data.servers || [];
+                renderMcpServers();
+                setMcpStatus(
+                    `Przeładowano z pliku: połączone ${data.started.length}, `
+                    + `nieudane ${Object.keys(data.failed || {}).length}.`
+                );
+                await loadTools();
+            } catch (error) {
+                setMcpError(error.message);
+            } finally {
+                setMcpBusy(false);
+            }
+        });
+        $("mcp-transport")?.addEventListener("change", syncMcpFormTransport);
+        $("mcp-form-save")?.addEventListener("click", saveMcpServer);
+        $("mcp-form-cancel")?.addEventListener("click", closeMcpForm);
 
         const CUSTOM_MODEL_SENTINEL = "__custom_model__";
 
@@ -3860,9 +5666,22 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             renderAllowedDirectories();
             $("tts-enabled").checked = !audioOff && Boolean(settings.tts_enabled);
             $("stt-auto-send").checked = !audioOff && Boolean(settings.stt_auto_send);
+            $("voice-control-enabled").checked = !audioOff && settings.voice_control_enabled !== false;
+            $("wake-word-enabled").checked = !audioOff && Boolean(settings.wake_word_enabled);
+            $("wake-word-model").value = settings.wake_word_model || "hey_jarvis";
+            $("wake-word-threshold").value = settings.wake_word_threshold ?? 0.25;
+            $("stt-silence-timeout").value = settings.stt_silence_timeout ?? 1.5;
+            $("stt-max-seconds").value = settings.stt_max_seconds ?? 60;
             $("tts-enabled").disabled = audioOff;
             $("stt-auto-send").disabled = audioOff;
+            $("voice-control-enabled").disabled = audioOff;
+            $("wake-word-enabled").disabled = audioOff;
+            $("wake-word-model").disabled = audioOff;
+            $("wake-word-threshold").disabled = audioOff;
+            $("stt-silence-timeout").disabled = audioOff;
+            $("stt-max-seconds").disabled = audioOff;
             $("stop-voice").style.display = audioOff ? "none" : "inline-flex";
+            updateWakeWordUI({ running: Boolean(settings.wake_word_enabled) && !audioOff });
             resetMic();
             showHistory.checked = settings.show_history !== false;
             historySection.hidden = !showHistory.checked;
@@ -4284,6 +6103,12 @@ const changes = {
 
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
+                voice_control_enabled: $("voice-control-enabled").checked,
+                wake_word_enabled: $("wake-word-enabled").checked,
+                wake_word_model: ($("wake-word-model").value || "hey_jarvis").trim(),
+                wake_word_threshold: Math.min(0.99, Math.max(0.05, parseFloat($("wake-word-threshold").value) || 0.25)),
+                stt_silence_timeout: Math.min(10, Math.max(0.3, parseFloat($("stt-silence-timeout").value) || 1.5)),
+                stt_max_seconds: Math.min(300, Math.max(5, parseInt($("stt-max-seconds").value, 10) || 60)),
                 theme: themeSelect.value,
                 show_history: showHistory.checked,
             };
@@ -4341,9 +6166,31 @@ body: JSON.stringify(changes),
             }
         }
 
-        $("save-settings").addEventListener("click", () => saveSettings(true));
-        $("save-settings-float").addEventListener("click", () => saveSettings(true));
+        $("save-settings-float").addEventListener("click", () => {
+            if (currentView === "tools") { saveToolPolicies(); return; }
+            if (currentView === "mcp") {
+                if (mcpEditing !== null) saveMcpServer();
+                return;
+            }
+            saveSettings(true);
+        });
         $("api-check-button").addEventListener("click", checkApiConnection);
+
+        function updateFloatSaveButton() {
+            const btn = $("save-settings-float");
+            if (!btn) return;
+            if (currentView === "tools") {
+                btn.disabled = false;
+                btn.title = "Zapisz polityki narzędzi";
+            } else if (currentView === "mcp") {
+                const formOpen = mcpEditing !== null;
+                btn.disabled = !formOpen;
+                btn.title = formOpen ? "Zapisz serwer MCP" : "Otwórz formularz serwera, aby zapisać";
+            } else {
+                btn.disabled = false;
+                btn.title = "Zapisz ustawienia";
+            }
+        }
 
         showHistory.addEventListener("change", () => {
             historySection.hidden = !showHistory.checked;
@@ -4652,6 +6499,25 @@ body: JSON.stringify(changes),
             $("setup-banner").hidden = true;
         });
 
+        // Keep the floating "Zapisz" pill and the context pill below the
+        // "Brak aktywnego modelu" banner so they never overlap it.
+        function syncSetupBannerOffset() {
+            const banner = $("setup-banner");
+            const height = banner && !banner.hidden ? banner.offsetHeight : 0;
+            document.documentElement.style.setProperty("--setup-banner-h", `${height}px`);
+        }
+        if ($("setup-banner")) {
+            new MutationObserver(syncSetupBannerOffset).observe($("setup-banner"), {
+                attributes: true,
+                attributeFilter: ["hidden"],
+                childList: true,
+                subtree: true,
+                characterData: true,
+            });
+            window.addEventListener("resize", syncSetupBannerOffset);
+        }
+        syncSetupBannerOffset();
+
         configureMermaid();
 
         async function init() {
@@ -4663,9 +6529,25 @@ body: JSON.stringify(changes),
             } catch (error) {
                 $("settings-status").textContent = error.message;
             }
-            await refreshChats();
-            await loadModels();
-            await loadSetupStatus({ initial: true });
+            // loadModels startuje od razu, równolegle z listą czatów - pasek
+            // reasoning inicjalizuje się natychmiast po odpowiedzi /api/models
+            // (poziomy z propsów modelu), bez czekania na render historii.
+            const modelsReady = loadModels();
+            try {
+                await refreshChats();
+            } catch (error) {
+                console.error("refreshChats:", error);
+            }
+            await modelsReady.catch(() => {});
+            try {
+                await loadSetupStatus({ initial: true });
+            } catch (error) {
+                console.error("loadSetupStatus:", error);
+            }
+            if (settings.audio_enabled !== false) {
+                api("/api/voice/wakeword/status").then((st) => updateWakeWordUI(st)).catch(() => {});
+                connectVoiceEvents();
+            }
             setInterval(() => checkConnectionHealth(), 5000);
             window.addEventListener("focus", () => checkConnectionHealth());
             document.addEventListener("visibilitychange", () => {

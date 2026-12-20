@@ -159,6 +159,35 @@ Dodatkowo narzędzia plikowe nie mogą odczytywać ani zmieniać `data/settings.
 
 To nie jest pełna izolacja systemowa: `run_python` nadal wykonuje kod w podprocesie (z oczyszczonym środowiskiem z typowych sekretów) i nie zastępuje sandboxa OS. `allow_session` dla odczytu działa per narzędzie, nie per katalog.
 
+### Dokładne wyszukiwanie tekstu w plikach
+
+`search_in_files` wyszukuje dosłowny tekst w plikach — bez embeddingów,
+parafraz i zależności od Ollamy. Wystarczy podać fragment tekstu; katalog jest
+domyślnie ustawiony na workspace, a opcjonalną ścieżką względną można ograniczyć
+wyszukiwanie, np. do `tests`. Można też wskazać bezwzględną ścieżkę pliku lub
+katalogu poza projektem albo dysk `C:`; ścieżki ze spacjami ujmij w cudzysłów.
+Każde wyszukiwanie poza workspace wymaga osobnej zgody, również przy polityce
+`allow`; polityka `deny` nadal blokuje dostęp. Wyniki zawierają ścieżkę pliku, numer wiersza i
+treść pasującego wiersza.
+
+Gdy prośba o wyszukiwanie zawiera cytowany tekst albo jednoznaczny identyfikator
+(np. `NLP_OUTSIDE_READ_POLICY`), agent wykonuje to wyszukiwanie bezpośrednio,
+bez polegania na wyborze narzędzia przez model. Odpowiedź jest składana z
+dokładnych trafień, więc model nie dopisuje interpretacji ani nie zmienia cytatu.
+
+Pytania o fakty z kodu, konfiguracji lub dokumentacji projektu również kierują
+agenta do `search_in_files`. Przy pytaniu opisowym model wybiera krótkie terminy
+do wyszukania, ale nadal jest to wyszukiwanie dosłowne — synonimy i parafrazy
+nie zostaną dopasowane automatycznie. Jeśli nie ma trafień, podaj dokładny
+identyfikator lub fragment tekstu.
+
+Wyszukiwanie pomija katalogi generowane/vendorowe, systemowe katalogi Windows,
+dowiązania i punkty reparse, chronione pliki, nieobsługiwane rozszerzenia i pliki większe niż 2 MiB.
+Obsługiwane są typowe rozszerzenia tekstowe; wynik jest ograniczony do 100
+trafień. Błędy odczytu pliku są zwracane jako pominięte pliki, zamiast przerywać
+całe wyszukiwanie. Obowiązuje limit czasu narzędzia; w razie jego osiągnięcia
+wyniki są oznaczone jako niepełne. Skanowanie dysku może trwać dłużej niż limit.
+
 ### Narzędzia peryferyjne (jasność, screenshot, głośność, druk)
 
 Grupa `peripherals` jest domyślnie włączona w `build_tools`. Wszystkie zależności opcjonalne są importowane leniwie — brak pakietu nie blokuje startu aplikacji, tylko daje czytelny błąd z podpowiedzią.
@@ -286,6 +315,13 @@ Kody błędów: `404` dla nieznanego ID, `409` dla już rozstrzygniętego, `410`
 
 Serwer MCP może mieć `risk` (domyślnie `["external"]`) oraz `tools.ask`. Narzędzia z `tools.ask` są rejestrowane, ale wymagają zgody; `tools.deny` nadal blokuje rejestrację.
 
+Obsługiwane transporty: dotychczasowe `stdio` oraz `http` / `streamable-http`
+(Streamable HTTP, endpoint np. `/mcp`). Przykład lokalny:
+`config/mcp_http.example.json`. Oba transporty mogą występować w jednym pliku.
+Instrukcja, uwierzytelnianie i ograniczenia: [HTTP MCP](docs/HTTP_MCP.md).
+API headless włącza MCP jawnie przez `NLP_MCP_CONFIG=/ścieżka/do/mcp.json`;
+bez tej zmiennej nadal uruchamia się bez MCP.
+
 ### Wstrzykiwanie zależności i testy
 
 `ModelProvider` jest strukturalnym interfejsem metod konsumowanych przez `AgentFlow`. Obecny `OllamaHandler` realizuje ten kontrakt i udostępnia `close()`. `create_provider` buduje adapter z konfiguracją czasu i klucza. `AgentFlow`/`OllamaAgent` przyjmują `provider`; domyślna ścieżka dla dotychczasowych wywołań używa fabryki zamiast tworzenia konkretnego handlera wewnątrz flow. Runtime dostarcza fabrykę osobnych providerów dla sesji agenta, aby rozmowy nie nadpisywały sobie wyboru modelu. Każdy korzysta z tego samego rejestru narzędzi co jego flow.
@@ -312,3 +348,15 @@ python -m pytest tests -q
 ```
 
 Testy headless używają atrapy providera i rzeczywistej pętli AgentFlow oraz ASGI/TestClient. Nie wymagają działającej Ollamy ani bibliotek audio. Testują m.in. lifespan, zamykanie, dwie niezależne aplikacje, niedostępny model, ochronę sekretów, timeout adaptera, workspace i import bez opcjonalnych bibliotek GUI/audio. `tests/test_chat_recovery.py` pokrywa dodatkowo wyłączony/milczący model, urwany strumień, timeout zgody, późnego workera, ponowienie odpowiedzi oraz odzyskanie GUI/CLI po timeoucie. `tests/test_path_scopes.py` sprawdza odczyt poza workspace, zapis tylko w dozwolonych katalogach i zarządzanie listą katalogów przez API.
+
+## Integracje aplikacji (#71)
+
+Konfigurowalne adaptery aplikacji współpracują z obecnym agentem i zgodami.
+Pierwsza integracja: odczyt GitHub Issues i opcjonalne tworzenie po zatwierdzeniu.
+Konfiguracja bez sekretów: `config/applications.example.json`; aktywacja przez
+`NLP_APPLICATIONS_CONFIG`. MCP pozostaje dostępne przez istniejący mechanizm,
+również opcjonalnie w API przez `NLP_MCP_CONFIG`.
+
+[Instrukcja uruchomienia i dodania aplikacji](docs/INTEGRATIONS.md) ·
+[Wyniki sprawdzenia i ograniczenia](reports/INTEGRATIONS_VALIDATION.md) ·
+[Rzeczywista demonstracja JSON](reports/integration_demo.json)

@@ -7,13 +7,22 @@ import concurrent.futures
 import os
 import threading
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mcp import ClientSession, MCPError, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 
 from core import Logger
+
+
+@dataclass(frozen=True)
+class HTTPServerParameters:
+    """Parametry Streamable HTTP; nagłówki nie trafiają do repr/logów."""
+
+    url: str
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
+    timeout_s: float = 30.0
 
 
 class MCPErrorBase(RuntimeError):
@@ -144,7 +153,7 @@ class MCPRuntime:
     def connect(
         self,
         name: str,
-        params: StdioServerParameters,
+        params: StdioServerParameters | HTTPServerParameters,
         timeout: float,
     ) -> tuple[Any, list[Any]]:
         """Uruchamia serwer, wykonuje handshake i zwraca ``(init, tools)``."""
@@ -179,7 +188,7 @@ class MCPRuntime:
     def _spawn_worker(
         self,
         name: str,
-        params: StdioServerParameters,
+        params: StdioServerParameters | HTTPServerParameters,
         ready: concurrent.futures.Future,
     ) -> None:
         if self._closed:
@@ -233,23 +242,34 @@ class MCPRuntime:
     async def _worker(
         self,
         name: str,
-        params: StdioServerParameters,
+        params: StdioServerParameters | HTTPServerParameters,
         queue: asyncio.Queue,
         ready: concurrent.futures.Future,
     ) -> None:
         errlog = None
         try:
-            errlog = self._open_errlog(name)
             async with AsyncExitStack() as stack:
-                read_stream, write_stream = await stack.enter_async_context(
-                    stdio_client(params, errlog=errlog)
-                )
-                # Rodzic nie musi trzymać końca zapisu; dziecko ma własny deskryptor.
-                try:
+                if isinstance(params, HTTPServerParameters):
+                    # MCP SDK 2.x uses httpx2, not httpx. The stack owns both
+                    # contexts: session -> transport -> HTTP client on shutdown.
+                    import httpx2
+                    from mcp.client.streamable_http import streamable_http_client
+
+                    client = await stack.enter_async_context(httpx2.AsyncClient(
+                        headers=params.headers,
+                        timeout=httpx2.Timeout(params.timeout_s),
+                        trust_env=False,
+                    ))
+                    read_stream, write_stream = await stack.enter_async_context(
+                        streamable_http_client(params.url, http_client=client)
+                    )
+                else:
+                    errlog = self._open_errlog(name)
+                    read_stream, write_stream = await stack.enter_async_context(
+                        stdio_client(params, errlog=errlog)
+                    )
                     errlog.close()
-                except Exception:
-                    pass
-                errlog = None
+                    errlog = None
 
                 session = await stack.enter_async_context(
                     ClientSession(read_stream, write_stream)
@@ -288,13 +308,16 @@ class MCPRuntime:
                     except MCPError as exc:
                         # Błąd JSON-RPC pojedynczego wywołania. Część kodów
                         # oznacza zerwane połączenie i wymaga restartu workera.
-                        connection_error = self._is_connection_mcp_error(exc)
+                        connection_error = self._is_connection_mcp_error(exc) or (
+                            isinstance(params, HTTPServerParameters)
+                            and exc.code in (-32000, -32600, -32603, -32700)
+                        )
                         if not request.future.done():
                             if connection_error:
                                 request.future.set_exception(
                                     MCPConnectionError(
                                         f"Połączenie MCP '{name}' zostało zerwane: "
-                                        f"{exc.message}."
+                                        f"{'transport HTTP' if isinstance(params, HTTPServerParameters) else exc.message}."
                                     )
                                 )
                             elif self._is_timeout_mcp_error(exc):
@@ -307,18 +330,20 @@ class MCPRuntime:
                             else:
                                 request.future.set_exception(
                                     MCPToolError(
-                                        f"Błąd MCP '{name}/{request.tool}': {exc.message}"
+                                        f"Błąd MCP '{name}/{request.tool}': "
+                                        f"{'odpowiedź HTTP' if isinstance(params, HTTPServerParameters) else exc.message}"
                                         f" (kod {exc.code})."
                                     )
                                 )
                         if connection_error:
                             raise MCPConnectionError(
-                                f"Połączenie MCP '{name}' zostało zerwane: {exc.message}."
+                                f"Połączenie MCP '{name}' zostało zerwane: "
+                                f"{'transport HTTP' if isinstance(params, HTTPServerParameters) else exc.message}."
                             )
                         continue
                     except Exception as exc:
                         if not request.future.done():
-                            request.future.set_exception(self._wrap_error(exc, name))
+                            request.future.set_exception(self._transport_error(exc, name, params))
                         raise
 
                     if not request.future.done():
@@ -328,8 +353,8 @@ class MCPRuntime:
             raise
         except Exception as exc:
             if not ready.done():
-                ready.set_exception(self._wrap_error(exc, name))
-            raise
+                ready.set_exception(self._transport_error(exc, name, params))
+            raise self._transport_error(exc, name, params) from None
         finally:
             if errlog is not None:
                 try:
@@ -395,7 +420,7 @@ class MCPRuntime:
     def restart(
         self,
         name: str,
-        params: StdioServerParameters,
+        params: StdioServerParameters | HTTPServerParameters,
         timeout: float,
     ) -> tuple[Any, list[Any]]:
         self._request_stop(name)
@@ -406,6 +431,21 @@ class MCPRuntime:
         with self._lock:
             task = self._tasks.get(name)
             return task is not None and not task.done() and name not in self._dead
+
+    def stop(self, name: str, timeout: float = 5.0) -> bool:
+        """Zamyka połączenie z jednym serwerem (intencjonalnie, bez błędu)."""
+        with self._lock:
+            if self._closed:
+                return False
+            known = name in self._tasks or name in self._queues
+        if not known:
+            return False
+        self._request_stop(name)
+        self._wait_for_stop(name, timeout=timeout)
+        with self._lock:
+            self._dead.pop(name, None)
+            self._intentional_stop.discard(name)
+        return True
 
     # ------------------------------------------------------------------
     # Zatrzymywanie pojedynczego serwera
@@ -453,6 +493,15 @@ class MCPRuntime:
     # ------------------------------------------------------------------
     # Pomocnicze
     # ------------------------------------------------------------------
+    def _transport_error(self, error, name, params):
+        if isinstance(params, HTTPServerParameters):
+            return MCPConnectionError(
+                f"Błąd transportu HTTP MCP '{name}'. Sprawdź endpoint, "
+                "dostępność serwera i zmienne nagłówków autoryzacji. "
+                "Wywołanie nie zostało ponowione."
+            )
+        return self._wrap_error(error, name)
+
     def _wrap_error(self, error: BaseException | None, name: str) -> BaseException:
         if isinstance(error, (MCPConnectionError, MCPTimeout, MCPToolError)):
             return error

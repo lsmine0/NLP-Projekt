@@ -46,6 +46,9 @@ from core.ModelProvider import ModelProvider, create_provider, get_model_names
 from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
+from core.VoiceControl import VoiceControl
+from handlers.WakeWord import WakeWordConfig, WakeWordListener
+from integrations.registry import build_applications
 
 
 class StartupError(RuntimeError):
@@ -92,10 +95,15 @@ class AppRuntime:
     config_locked: bool = False
     _closed: bool = False
     mcp_clients: list[Any] = field(default_factory=list)
+    mcp_handle: Any = None
     interaction_broker: InteractionBroker | None = None
     audit_log: AuditLog | None = None
     provider_warning: str | None = None
     setup_service: ModelSetupService | None = None
+    voice_control: VoiceControl | None = None
+    wake_word: Any = None
+    auto_start_wake_word: bool = False
+    application_registry: Any = None
     _api_key_state: dict[str, str | None] = field(
         default_factory=lambda: {"value": None}, repr=False
     )
@@ -130,6 +138,17 @@ class AppRuntime:
                 except Exception:
                     pass
         self.providers.clear()
+        if self.wake_word is not None:
+            for method_name in ("close", "stop"):
+                method = getattr(self.wake_word, method_name, None)
+                if callable(method):
+                    try:
+                        method()
+                        break
+                    except Exception:
+                        pass
+        if self.application_registry is not None:
+            self.application_registry.close()
         for audio_component in (self.tts, self.stt):
             for method_name in ("close", "stop"):
                 method = getattr(audio_component, method_name, None)
@@ -181,6 +200,12 @@ CONFIG_DESCRIPTIONS: dict[str, str] = {
     "max_age_days": "Maksymalny wiek zapisanych rozmów w dniach (np. 30)",
     "tts_enabled": "Automatyczne czytanie odpowiedzi na głos (true / false)",
     "stt_auto_send": "Automatyczne wysyłanie tekstu po nagraniu głosu (true / false)",
+    "voice_control_enabled": "Sterowanie interfejsem aplikacji za pomocą komend głosowych (true / false)",
+    "wake_word_enabled": "Automatyczne wybudzanie głosowe słowem kluczowym (true / false)",
+    "wake_word_model": "Model wake word openWakeWord (np. hey_jarvis lub ścieżka .onnx)",
+    "wake_word_threshold": "Próg pewności detekcji wake word (0.05..0.99)",
+    "stt_silence_timeout": "Czas ciszy (s) kończący nagrywanie po wake word (0.3..10.0)",
+    "stt_max_seconds": "Maksymalny czas jednego nagrania mikrofonu w sekundach (5..300)",
     "theme": "Motyw kolorystyczny GUI (dark / light)",
     "show_history": "Pokazywanie paska historii rozmów w GUI (true / false)",
     "tool_policies": "Nadpisania polityk narzędzi {nazwa: allow|ask|deny}",
@@ -199,12 +224,15 @@ def _protected_tool_paths(
     mcp_config: str | None = None,
 ) -> list[Path]:
     """Files the agent must not modify even after an explicit approval."""
+    mcp_config = mcp_config or config.mcp_config
     mcp_path = Path(mcp_config).expanduser() if mcp_config else (
         settings_store.path.parent / DEFAULT_MCP_CONFIG_NAME
     )
     return [
         settings_store.path,
         mcp_path,
+        *([config.applications_config] if config.applications_config else []),
+        *([config.mcp_config] if config.mcp_config else []),
         config.data_dir / "audit",
         config.data_dir / "logs",
         config.data_dir / "chats",
@@ -226,6 +254,11 @@ def _parse_config_value(key: str, raw_val: str) -> Any:
             return int(raw_val.strip())
         except ValueError as exc:
             raise StartupError(f"Wartość dla '{key}' musi być liczbą całkowitą, otrzymano: '{raw_val}'.") from exc
+    if isinstance(default_val, float):
+        try:
+            return float(raw_val.strip())
+        except ValueError as exc:
+            raise StartupError(f"Wartość dla '{key}' musi być liczbą zmiennoprzecinkową, otrzymano: '{raw_val}'.") from exc
     if isinstance(default_val, dict):
         try:
             parsed = json.loads(raw_val)
@@ -436,11 +469,13 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         return provider
 
     provider = provider_factory(settings)
+    application_registry = None
     mcp_handle = None
     provider_warning: str | None = None
     try:
+        application_registry = build_applications(tool_handle, config.applications_config)
         mcp_handle = build_mcp(tool_handle, settings_store,
-                               config_path=args.mcp_config, enabled=not args.no_mcp)
+                               config_path=args.mcp_config or config.mcp_config, enabled=not args.no_mcp)
         if args.cli or args.benchmark:
             try:
                 names = get_model_names(provider.GetModels())
@@ -479,7 +514,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
                             Logger.printWarning(msg)
         stt, tts = build_audio(no_audio=args.no_audio, settings=settings)
     except Exception:
-        for component in [provider, mcp_handle, setup_service]:
+        for component in [provider, mcp_handle, setup_service, application_registry]:
             close = getattr(component, 'close', None)
             if callable(close):
                 close()
@@ -506,21 +541,48 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
             audit_log=audit_log,
         )
 
+    voice_control = VoiceControl()
+    wake_word: WakeWordListener | None = None
+    if not args.no_audio:
+        wake_cfg = WakeWordConfig(
+            model=str(settings.get("wake_word_model") or "hey_jarvis"),
+            threshold=float(settings.get("wake_word_threshold") or 0.25),
+            input_device=settings.get("stt_input_device"),
+            silence_timeout=float(settings.get("stt_silence_timeout") or 1.5),
+            max_record_seconds=float(settings.get("stt_max_seconds") or 60),
+        )
+        wake_word = WakeWordListener(
+            stt=stt,
+            voice_control=voice_control,
+            config=wake_cfg,
+            is_speaking_fn=lambda: bool(
+                getattr(getattr(tts, "handle", None), "is_speaking", False)
+            ),
+            on_wake_word=tts.stop,
+            voice_control_enabled_fn=lambda: bool(
+                settings_store.get().get("voice_control_enabled", True)
+            ),
+        )
+
     return AppRuntime(
         settings_store=settings_store, chat_store=chat_store, tool_handle=tool_handle,
         provider=provider, stt=stt, tts=tts, agent_factory=agent_factory,
         audio_enabled=not args.no_audio, config=config, provider_factory=provider_factory,
         providers=providers, mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+        mcp_handle=mcp_handle,
         attachment_store=attachment_store,
         interaction_broker=interaction_broker, audit_log=audit_log,
         provider_warning=provider_warning,
         setup_service=setup_service,
+        voice_control=voice_control,
+        wake_word=wake_word,
+        application_registry=application_registry,
         _api_key_state=api_key_state,
     )
 
 
 def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
-    """Headless defaults: no audio, no MCP, no model/network calls on construction."""
+    """Headless: no audio/network by default; integrations/MCP require explicit config."""
     if config is None:
         initial = RuntimeConfig.from_env()
         config = RuntimeConfig.from_env(SettingsStore(initial.data_dir / "settings.json").get())
@@ -569,7 +631,20 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
         return p
 
     primary = factory(settings_store.get())
+    application_registry = None
+    mcp_handle = None
     try:
+        application_registry = build_applications(tools, config.applications_config)
+        # Runtime API: uchwyt MCP powstaje zawsze (chyba że NLP_NO_MCP=1), żeby
+        # GUI mógł zarządzać listą serwerów przez /api/mcp, nawet gdy pliku
+        # jeszcze nie ma. Start jest offline: brak pliku = brak procesów i
+        # połączeń, więc testy i zwykły API nie wymagają networku ani MCP.
+        if not os.environ.get("NLP_NO_MCP"):
+            mcp_handle = build_mcp(
+                tools,
+                settings_store,
+                config_path=str(config.mcp_config) if config.mcp_config is not None else None,
+            )
         stt, tts = build_audio(no_audio=True)
         def agent_factory(settings):
             endpoint, model = resolve_runtime_settings(settings)
@@ -595,9 +670,17 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           attachment_store=attachment_store,
                           config=config, provider_factory=factory, providers=providers, config_locked=False,
                           interaction_broker=interaction_broker, audit_log=audit_log,
+                          application_registry=application_registry,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
+                          voice_control=VoiceControl(),
+                          mcp_clients=[mcp_handle] if mcp_handle is not None else [],
+                          mcp_handle=mcp_handle,
                           _api_key_state=api_key_state)
     except Exception:
+        if application_registry is not None:
+            application_registry.close()
+        if mcp_handle is not None:
+            mcp_handle.close()
         primary.close()
         interaction_broker.close()
         audit_log.close()
@@ -664,6 +747,11 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     )
     parser.add_argument("--no-audio", action="store_true", help="Wyłącz obsługę STT i TTS.")
     parser.add_argument(
+        "--wake-word",
+        action="store_true",
+        help="Uruchom od razu z aktywnym nasłuchiwaniem słowa wybudzającego (Hey Jarvis).",
+    )
+    parser.add_argument(
         "--no-mcp",
         action="store_true",
         help="Wyłącz ładowanie serwerów MCP.",
@@ -715,7 +803,10 @@ def main(argv: list[str] | None = None) -> int:
             return int(run_cli_setup(runtime))
 
         if args.cli:
-            return run_cli(runtime)
+            return run_cli(runtime, auto_listen=bool(getattr(args, "wake_word", False)))
+
+        if getattr(args, "wake_word", False):
+            runtime.auto_start_wake_word = True
 
         from core.WebGui import start_gui
 

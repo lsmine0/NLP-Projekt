@@ -471,6 +471,14 @@ class STTBase:
     def stop(self) -> str:
         raise NotImplementedError
 
+    def get_last_audio(self) -> tuple[Any | None, int]:
+        """Zwraca ostatnio nagrane surowe audio i sample_rate"""
+        return None, 16_000
+
+    def transcribe_audio(self, audio: Any) -> str:
+        """Transkrybuje gotowy bufor próbek audio."""
+        raise NotImplementedError("Adapter STT nie obsługuje bezpośredniej transkrypcji bufora.")
+
 
 class TTSBase:
 
@@ -516,6 +524,14 @@ class RealSTT(STTBase):
 
     def stop(self) -> str:
         return self.handle.stop_recording()
+
+    def get_last_audio(self) -> tuple[Any | None, int]:
+        return getattr(self.handle, "last_audio", None), int(
+            getattr(self.handle, "sample_rate", 16_000)
+        )
+
+    def transcribe_audio(self, audio: Any) -> str:
+        return self.handle.transcribe_audio(audio)
 
 
 class RealTTS(TTSBase):

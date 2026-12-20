@@ -228,6 +228,11 @@ class ToolHandle:
             return self._primary_root
 
     @property
+    def protected_paths(self) -> tuple[Path, ...]:
+        with self._lock:
+            return self._protected_paths
+
+    @property
     def outside_read_policy(self) -> str:
         with self._lock:
             return self._outside_read_policy
@@ -688,6 +693,18 @@ class ToolHandle:
             )
 
         normalized = dict(arguments)
+        # Application adapters validate their declared schema before consent.
+        # The hook comes from trusted host registration, never model arguments.
+        validator = getattr(function, "validate_arguments", None)
+        if spec.source == "application" and callable(validator):
+            try:
+                validator(normalized)
+            except (ValueError, TypeError):
+                return PreparedToolCall(
+                    name=name, arguments={}, spec=spec, policy="deny",
+                    denial={"code": "invalid_arguments",
+                            "message": "Nieprawidłowe argumenty integracji aplikacji."},
+                )
         signature = inspect.signature(function)
         has_var_kwargs = any(
             parameter.kind == inspect.Parameter.VAR_KEYWORD
@@ -844,7 +861,10 @@ class ToolHandle:
             arguments=normalized,
             spec=spec,
             policy=policy,
-            requires_approval=policy == "ask",
+            requires_approval=policy == "ask" or (
+                name == "search_in_files" and outside_read
+            ),
+            approval_once_only=name == "search_in_files" and outside_read,
         )
 
     @staticmethod

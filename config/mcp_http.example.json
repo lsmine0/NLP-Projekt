@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "http_demo": {
+      "transport": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "enabled": true,
+      "timeout_s": 8,
+      "startup_timeout_s": 20,
+      "risk": ["external"],
+      "tools": {
+        "allow": ["echo", "add"],
+        "deny": [],
+        "ask": ["echo", "add"]
+      }
+    }
+  }
+}

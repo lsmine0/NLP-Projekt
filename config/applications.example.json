@@ -1,0 +1,14 @@
+{
+  "applications": {
+    "github": {
+      "adapter": "github",
+      "enabled": true,
+      "config": {
+        "repository": "lsmine0/NLP-Projekt",
+        "token_env": "NLP_GITHUB_TOKEN",
+        "timeout_s": 5,
+        "allow_create": false
+      }
+    }
+  }
+}
