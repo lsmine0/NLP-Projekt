@@ -47,6 +47,7 @@ from core.AuditLog import AuditLog
 from core.Interactions import InteractionBroker
 from core.ModelSetup import ModelSetupService
 from core.VoiceControl import VoiceControl
+from core.VoiceAuth import build_voice_control
 from handlers.WakeWord import WakeWordConfig, WakeWordListener
 from integrations.registry import build_applications
 
@@ -241,6 +242,8 @@ def _protected_tool_paths(
         config.data_dir / "chats",
         config.data_dir / "attachments",
         config.data_dir / "text-index",
+
+        config.data_dir / "voice_auth",
     ]
 
 
@@ -567,7 +570,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
             audit_log=audit_log,
         )
 
-    voice_control = VoiceControl()
+    voice_control = build_voice_control(config.data_dir)
     wake_word: WakeWordListener | None = None
     if not args.no_audio:
         wake_cfg = WakeWordConfig(
@@ -700,7 +703,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           interaction_broker=interaction_broker, audit_log=audit_log,
                           application_registry=application_registry,
                           setup_service=ModelSetupService(data_dir=config.data_dir),
-                          voice_control=VoiceControl(),
+                          voice_control=build_voice_control(config.data_dir),
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
                           mcp_handle=mcp_handle,
                           _api_key_state=api_key_state)

@@ -1,0 +1,55 @@
+{
+  "verification": "real_microphone_user_labeled_trials",
+  "threshold": 0.65,
+  "genuine_trials": 3,
+  "impostor_trials": 3,
+  "far": 0.0,
+  "frr": 0.0,
+  "trials": [
+    {
+      "expected": true,
+      "authorized": true,
+      "score": 0.7918136715888977,
+      "reason": "",
+      "verification_ms": 42.41429199464619
+    },
+    {
+      "expected": true,
+      "authorized": true,
+      "score": 0.7593563795089722,
+      "reason": "",
+      "verification_ms": 38.95345900673419
+    },
+    {
+      "expected": true,
+      "authorized": true,
+      "score": 0.8073779344558716,
+      "reason": "",
+      "verification_ms": 35.19687498919666
+    },
+    {
+      "expected": false,
+      "authorized": false,
+      "score": 0.17419305443763733,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "verification_ms": 35.24479200132191
+    },
+    {
+      "expected": false,
+      "authorized": false,
+      "score": 0.1903926432132721,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "verification_ms": 34.33808300178498
+    },
+    {
+      "expected": false,
+      "authorized": false,
+      "score": 0.13558652997016907,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "verification_ms": 33.745791006367654
+    }
+  ],
+  "limitations": [
+    "Mała próba; brak detekcji odtwarzania i deepfake."
+  ]
+}

@@ -621,3 +621,20 @@ def test_whisper_typos_and_wake_prefixes_without_false_positives() -> None:
     assert vc.match("włącz wake word").action == "start_listening"
     assert vc.match("nowy kot").matched is False
     assert vc.match("nowy czat proszę").matched is False
+
+
+@pytest.mark.parametrize("text", [
+    "Hej darwis, nowa rosmowa.",
+    "Hej, Jarwiz nowa rozmowa.",
+    "Hej Jarwis, nowa rozmowa.",
+    "Hej Jarvis, otworzno wyczad.",
+    "Hej Jarvis, otwórz nowy czat.",
+])
+def test_observed_whisper_new_chat_transcripts(text):
+    result = VoiceControl().match(text)
+    assert result.matched and result.action == "new_chat"
+
+
+@pytest.mark.parametrize("text", ["hej darwis", "darwis", "Hej darwis, napisz historię o nowej rozmowie.", "hej jarwiz", "jarwiz", "Hej Jarwiz, napisz historię o nowej rozmowie."])
+def test_wake_alias_alone_or_in_regular_prompt_is_not_command(text):
+    assert not VoiceControl().match(text).matched

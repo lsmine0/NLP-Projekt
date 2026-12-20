@@ -1,0 +1,78 @@
+{
+  "verification": "real_local_speaker_model_on_held_out_recordings",
+  "model_sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+  "threshold": 0.65,
+  "cold_load_ms": 403.0938330106437,
+  "enrollment_samples": 3,
+  "enrollment_min_consistency": 0.8242232203483582,
+  "genuine_trials": 2,
+  "impostor_trials": 4,
+  "false_accepts": 0,
+  "false_rejects": 0,
+  "far": 0.0,
+  "frr": 0.0,
+  "quality_rejections": 0,
+  "verification_p50_ms": 32.674332993337885,
+  "verification_p95_ms": 51.91602051490918,
+  "trials": [
+    {
+      "case": 1,
+      "expected": true,
+      "authorized": true,
+      "score": 0.8390940427780151,
+      "reason": "",
+      "audio_seconds": 5.5728125,
+      "verification_ms": 39.608457998838276
+    },
+    {
+      "case": 2,
+      "expected": true,
+      "authorized": true,
+      "score": 0.6935540437698364,
+      "reason": "",
+      "audio_seconds": 2.1826875,
+      "verification_ms": 17.506333999335766
+    },
+    {
+      "case": 3,
+      "expected": false,
+      "authorized": false,
+      "score": 0.3106081485748291,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "audio_seconds": 8.2448125,
+      "verification_ms": 54.585208010394126
+    },
+    {
+      "case": 4,
+      "expected": false,
+      "authorized": false,
+      "score": 0.2734062075614929,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "audio_seconds": 6.807125,
+      "verification_ms": 43.90845802845433
+    },
+    {
+      "case": 5,
+      "expected": false,
+      "authorized": false,
+      "score": 0.11594481021165848,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "audio_seconds": 3.7311875,
+      "verification_ms": 25.740207987837493
+    },
+    {
+      "case": 6,
+      "expected": false,
+      "authorized": false,
+      "score": 0.08971938490867615,
+      "reason": "Odrzucono komendę: głos nie pasuje do profilu.",
+      "audio_seconds": 3.047125,
+      "verification_ms": 21.30470797419548
+    }
+  ],
+  "limitations": [
+    "Mały test nie dowodzi ogólnej skuteczności.",
+    "Brak detekcji odtwarzania nagrań i deepfake.",
+    "Próg należy sprawdzić na osobnych nagraniach docelowego użytkownika."
+  ]
+}

@@ -18,6 +18,12 @@ _WAKE_PREFIXES: tuple[str, ...] = (
     "ej jarvis",
     "hej dzarwis",
     "hey dzarwis",
+    "hej jarwiz",
+    "hej jarwis",
+    "jarwiz",
+    "jarwis",
+    "hej darwis",
+    "darwis",
     "jarvis",
     "dzarwis",
 )
@@ -162,6 +168,7 @@ DEFAULT_VOICE_COMMANDS: tuple[VoiceCommandSpec, ...] = (
         phrases=(
             "nowy czat",
             "nowa rozmowa",
+            "otworz nowy czat",
             "wyczysc rozmowe",
             "wyczysc czat",
             "reset",
@@ -573,15 +580,20 @@ class VoiceControl:
         require_auth_for_all: bool = False,
     ) -> VoiceCommandResult:
         """Rozpoznaje komendę i opcjonalnie weryfikuje tożsamość mówcy."""
-        if not enabled:
+        auth_for_all = require_auth_for_all or bool(
+            getattr(self.authorizer, "require_auth_for_all", False)
+        )
+        if not enabled and not auth_for_all:
             return VoiceCommandResult(
                 matched=False,
                 raw_text=text,
                 normalized_text=normalize_voice_text(text),
             )
 
-        result = self.match(text)
-        if self.authorizer is not None and (result.matched or require_auth_for_all):
+        result = self.match(text) if enabled else VoiceCommandResult(
+            matched=False, raw_text=text, normalized_text=normalize_voice_text(text),
+        )
+        if self.authorizer is not None and (result.matched or auth_for_all):
             verify_audio = auth_audio if auth_audio is not None else audio
             if verify_audio is None:
                 return VoiceCommandResult(
@@ -595,8 +607,11 @@ class VoiceControl:
                     message="Odrzucono komendę: brak próbki audio do weryfikacji mówcy.",
                 )
 
-            auth = self.authorizer.verify(verify_audio, sample_rate)
-            if not auth.authorized:
+            try:
+                auth = self.authorizer.verify(verify_audio, sample_rate)
+            except Exception:
+                auth = VoiceAuthResult(False, reason="Błąd weryfikacji głosu; komenda zablokowana.")
+            if auth.authorized is not True:
                 return VoiceCommandResult(
                     matched=True,
                     action="unauthorized",

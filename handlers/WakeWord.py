@@ -518,7 +518,9 @@ class WakeWordListener:
                     if best_score >= active_threshold and now >= cooldown_until:
                         near_miss_peak = 0.0
                         reset_tts_diag()
-                        if self._on_wake_word is not None:
+                        # When speaker verification is active, wake detection
+                        # alone must not interrupt TTS before authenticating.
+                        if self._on_wake_word is not None and self._voice_control.authorizer is None:
                             try:
                                 self._on_wake_word()
                             except Exception:
@@ -660,6 +662,12 @@ class WakeWordListener:
                 {"text": text, "command": cmd.to_dict()},
             )
             return
+
+        if self._voice_control.authorizer is not None and self._on_wake_word is not None:
+            try:
+                self._on_wake_word()
+            except Exception:
+                pass
 
         if cmd.matched:
             if self._on_server_command is not None:
