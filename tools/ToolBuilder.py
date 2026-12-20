@@ -94,15 +94,23 @@ def build_tools(
 
         register_interaction_tools(tool_handle)
     if peripherals:
-        # Jasność, screenshot, głośność i druk (Windows/Linux). Zależności
-        # opcjonalne są importowane leniwie wewnątrz narzędzi.
+        # Jasność, screenshot, głośność, powiadomienia, schowek, media, sesja
+        # i druk (Windows/Linux). Zależności opcjonalne są importowane leniwie.
         from tools.AudioTools import register_tools as register_audio_tools
+        from tools.ClipboardTools import register_tools as register_clipboard_tools
         from tools.DisplayTools import register_tools as register_display_tools
+        from tools.MediaTools import register_tools as register_media_tools
+        from tools.NotificationTools import register_tools as register_notification_tools
         from tools.PeripheralCommon import register_capabilities_tool
         from tools.PrintTools import register_tools as register_print_tools
+        from tools.SystemTools import register_tools as register_system_tools
 
         register_capabilities_tool(tool_handle)
         register_display_tools(tool_handle)
         register_audio_tools(tool_handle)
+        register_notification_tools(tool_handle)
+        register_clipboard_tools(tool_handle)
+        register_media_tools(tool_handle)
+        register_system_tools(tool_handle)
         register_print_tools(tool_handle)
     return tool_handle

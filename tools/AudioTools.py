@@ -5,6 +5,7 @@ Linux korzysta z ``pactl`` (PulseAudio/PipeWire), ``wpctl`` (WirePlumber) albo
 """
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 
@@ -15,6 +16,7 @@ from tools.PeripheralCommon import (
     is_linux,
     is_windows,
     run_cmd,
+    run_powershell,
     success,
     which,
 )
@@ -47,6 +49,226 @@ def _pactl_target() -> str:
     except PeripheralError:
         pass
     return "@DEFAULT_SINK@"
+
+
+def _pactl_default_sink() -> str | None:
+    try:
+        result = run_cmd(["pactl", "get-default-sink"], timeout=5.0)
+    except PeripheralError:
+        return None
+    if result.returncode != 0:
+        return None
+    name = result.stdout.strip()
+    return name or None
+
+
+def _pactl_sinks() -> list[dict[str, Any]]:
+    if not which("pactl"):
+        raise PeripheralError(
+            "Listing audio outputs requires 'pactl'.",
+            hint="Install pulseaudio-utils (Debian/Ubuntu) or pipewire-pulse.",
+        )
+    result = run_cmd(["pactl", "list", "short", "sinks"], timeout=5.0)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise PeripheralError(f"pactl could not list audio outputs: {detail or 'unknown error'}")
+
+    default = _pactl_default_sink()
+    outputs: list[dict[str, Any]] = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            tokens = line.split()
+            if len(tokens) < 3:
+                continue
+            index, name, driver, state = tokens[0], tokens[1], tokens[2], tokens[-1]
+        else:
+            index = parts[0]
+            name = parts[1]
+            driver = parts[2] if len(parts) > 2 else ""
+            state = parts[-1] if len(parts) > 3 else ""
+        try:
+            sink_index = int(index)
+        except ValueError:
+            continue
+        outputs.append({
+            "index": sink_index,
+            "name": name,
+            "driver": driver,
+            "state": state,
+            "default": bool(default and name == default),
+        })
+    return outputs
+
+
+def _windows_audio_outputs() -> list[dict[str, Any]]:
+    try:
+        from pycaw.pycaw import AudioUtilities
+    except Exception as error:  # noqa: BLE001
+        raise PeripheralError(
+            f"Windows audio output listing is not available ({error}).",
+            hint="Install it with: pip install pycaw",
+        ) from error
+
+    try:
+        devices = AudioUtilities.GetAllDevices()
+        speakers = AudioUtilities.GetSpeakers()
+    except Exception as error:  # noqa: BLE001
+        raise PeripheralError(f"Could not list Windows audio outputs: {error}") from error
+
+    default_id = getattr(speakers, "id", None)
+    default_name = getattr(speakers, "FriendlyName", None)
+    outputs: list[dict[str, Any]] = []
+    for index, device in enumerate(devices, start=1):
+        name = str(getattr(device, "FriendlyName", "") or f"output {index}")
+        device_id = str(getattr(device, "id", "") or "")
+        outputs.append({
+            "index": index,
+            "name": name,
+            "id": device_id,
+            "default": bool(
+                (default_id and device_id == default_id)
+                or (default_name and name == default_name)
+            ),
+        })
+    return outputs
+
+
+def _resolve_output(outputs: list[dict[str, Any]], device: Any) -> dict[str, Any] | None:
+    text = str(device or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        wanted_index = int(text)
+        for item in outputs:
+            if item.get("index") == wanted_index:
+                return item
+    lower = text.lower()
+    for item in outputs:
+        if str(item.get("name", "")).lower() == lower:
+            return item
+        if item.get("id") and str(item["id"]).lower() == lower:
+            return item
+    return None
+
+
+_WINDOWS_DEFAULT_AUDIO_SCRIPT = r"""
+$code = @"
+using System;
+using System.Runtime.InteropServices;
+[Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPolicyConfig {
+    int GetMixFormat(string pszDeviceName, IntPtr ppFormat);
+    int GetDeviceFormat(string pszDeviceName, bool bDefault, IntPtr ppFormat);
+    int ResetDeviceFormat(string pszDeviceName);
+    int SetDeviceFormat(string pszDeviceName, IntPtr pEndpointFormat, IntPtr MixFormat);
+    int GetProcessingPeriod(string pszDeviceName, bool bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+    int SetProcessingPeriod(string pszDeviceName, IntPtr pmftPeriod);
+    int GetShareMode(string pszDeviceName, IntPtr pMode);
+    int SetShareMode(string pszDeviceName, IntPtr mode);
+    int GetPropertyValue(string pszDeviceName, IntPtr key, IntPtr pv);
+    int SetPropertyValue(string pszDeviceName, IntPtr key, IntPtr pv);
+    int SetDefaultEndpoint(string pszDeviceName, int role);
+    int SetEndpointVisibility(string pszDeviceName, bool bVisible);
+}
+[ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class CPolicyConfigClient {}
+public static class AudioPolicy {
+    public static void SetDefault(string deviceId) {
+        var policy = (IPolicyConfig)new CPolicyConfigClient();
+        for (int role = 0; role <= 2; role++) {
+            int hr = policy.SetDefaultEndpoint(deviceId, role);
+            if (hr != 0) throw new COMException("SetDefaultEndpoint failed", hr);
+        }
+    }
+}
+"@
+Add-Type -TypeDefinition $code
+[AudioPolicy]::SetDefault($env:NLP_AUDIO_DEVICE_ID)
+"""
+
+
+def _windows_set_default_output(device_id: str) -> None:
+    env = os.environ.copy()
+    env["NLP_AUDIO_DEVICE_ID"] = device_id
+    run_powershell(_WINDOWS_DEFAULT_AUDIO_SCRIPT, timeout=15.0, env=env)
+
+
+def list_audio_outputs() -> dict[str, Any]:
+    """Listuje urządzenia wyjściowe audio i wskazuje domyślne."""
+    try:
+        if is_windows():
+            outputs = _windows_audio_outputs()
+            backend = "pycaw"
+        elif is_linux():
+            outputs = _pactl_sinks()
+            backend = "pactl"
+        else:
+            return failure(
+                "Audio output selection is not supported on this platform.",
+                hint="Supported platforms are Windows and Linux.",
+            )
+    except PeripheralError as error:
+        return failure(str(error))
+    except Exception as error:  # noqa: BLE001
+        return failure(f"Could not list audio outputs: {error}")
+
+    default = next((item["name"] for item in outputs if item.get("default")), None)
+    return success(outputs=outputs, count=len(outputs), default=default, backend=backend)
+
+
+def set_audio_output(device: str) -> dict[str, Any]:
+    """Ustawia domyślne urządzenie wyjściowe audio."""
+    text = str(device or "").strip()
+    if not text:
+        return failure("Audio output device is required.", hint="Call list_audio_outputs first.")
+
+    try:
+        if is_windows():
+            outputs = _windows_audio_outputs()
+            backend = "pycaw+policy_config"
+        elif is_linux():
+            outputs = _pactl_sinks()
+            backend = "pactl"
+        else:
+            return failure(
+                "Audio output selection is not supported on this platform.",
+                hint="Supported platforms are Windows and Linux.",
+            )
+
+        target = _resolve_output(outputs, text)
+        if target is None:
+            names = ", ".join(item["name"] for item in outputs) or "(none)"
+            raise PeripheralError(
+                f"Audio output '{text}' was not found.",
+                hint=f"Call list_audio_outputs. Available outputs: {names}.",
+            )
+
+        if is_windows():
+            device_id = str(target.get("id") or "")
+            if not device_id:
+                raise PeripheralError(
+                    f"Audio output '{target['name']}' has no device ID.",
+                    hint="Refresh the list with list_audio_outputs.",
+                )
+            _windows_set_default_output(device_id)
+        else:
+            result = run_cmd(
+                ["pactl", "set-default-sink", str(target["name"])], timeout=5.0
+            )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise PeripheralError(
+                    f"pactl could not set the default audio output: {detail or 'unknown error'}"
+                )
+    except PeripheralError as error:
+        return failure(str(error))
+    except Exception as error:  # noqa: BLE001
+        return failure(f"Could not set the default audio output: {error}")
+
+    return success(output=target["name"], backend=backend)
 
 
 def _pactl_get() -> dict[str, Any]:
@@ -318,11 +540,32 @@ AUDIO_TOOL_DEFINITIONS = [
         "required": [],
         "risk": ("write",),
     },
+    {
+        "name": "list_audio_outputs",
+        "description": "Lists audio outputs and the default.",
+        "properties": {},
+        "required": [],
+        "risk": ("read",),
+    },
+    {
+        "name": "set_audio_output",
+        "description": "Sets the default audio output device.",
+        "properties": {
+            "device": {
+                "type": "string",
+                "description": "Output name or index from list_audio_outputs.",
+            },
+        },
+        "required": ["device"],
+        "risk": ("write",),
+    },
 ]
 
 AVAILABLE_AUDIO_TOOLS = {
     "get_volume": get_volume,
     "set_volume": set_volume,
+    "list_audio_outputs": list_audio_outputs,
+    "set_audio_output": set_audio_output,
 }
 
 

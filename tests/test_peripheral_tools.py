@@ -22,6 +22,14 @@ PERIPHERAL_TOOLS = {
     "take_screenshot",
     "get_volume",
     "set_volume",
+    "list_audio_outputs",
+    "set_audio_output",
+    "send_notification",
+    "get_clipboard",
+    "set_clipboard",
+    "get_media_status",
+    "media_control",
+    "lock_screen",
     "list_printers",
     "print_document",
     "cancel_print_job",
@@ -47,6 +55,14 @@ def test_peripheral_tools_are_registered_with_expected_risk():
     assert tools.get_policy("set_brightness") == "ask"
     assert tools.get_policy("take_screenshot") == "ask"
     assert tools.get_policy("print_document") == "ask"
+    assert tools.get_policy("list_audio_outputs") == "allow"
+    assert tools.get_policy("set_audio_output") == "ask"
+    assert tools.get_policy("send_notification") == "allow"
+    assert tools.get_policy("get_clipboard") == "ask"
+    assert tools.get_policy("set_clipboard") == "ask"
+    assert tools.get_policy("get_media_status") == "allow"
+    assert tools.get_policy("media_control") == "ask"
+    assert tools.get_policy("lock_screen") == "ask"
 
 
 def test_capabilities_report_supported_print_formats():
