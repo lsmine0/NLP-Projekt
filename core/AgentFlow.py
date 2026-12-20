@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import handlers.ContextHandle as Contx
-from core.PromptBuilder import CROP_RULE, LOCATE_PROMPT
+from core.PromptBuilder import (
+    CROP_RULE, DETECTOR_POSITIONS, DETECTOR_QUERY_PROMPT, LOCATE_PROMPT, LocateFormatError,
+)
 from core.ModelProvider import ModelProvider, create_provider
 from core.RuntimeConfig import RuntimeConfig
 from handlers.ToolHandle import ToolHandle, use_tool_session
 from core import Logger
+from core.Attachments import prepare_image
+from handlers.DetectorHandle import missing_dependencies, shared_detector
 from core.AuditLog import AuditLog
 from core.Interactions import (
     POLL_CANCELLED,
@@ -226,15 +230,47 @@ _CROP_RETRY_NUDGE = (
     "`crop_image` z parametrem object. Jeśli obiektu nie ma na zdjęciu, napisz to wprost."
 )
 
+CROP_LOCATORS = ("auto", "model", "detector")  # #108: wartości ustawienia crop_locator
+# #108: najkrótszy bok ramki (ułamek obrazu). Mniejsza to prawie zawsze zły format, nie obiekt.
+_MIN_BOX_SIDE = 0.005
 _BOX_RE = re.compile(r"\[" + r"\s*,\s*".join([r"\s*(\d+(?:\.\d+)?)"] * 4) + r"\s*\]")
 
 
+_JSON_OBJECT_RE = re.compile(r"\{.*?\}", re.DOTALL)
+
+
+def _ParseDetectorQuery(text) -> Optional[tuple]:
+    """(angielska nazwa, położenie albo None) z odpowiedzi na DETECTOR_QUERY_PROMPT (#108)."""
+    for match in _JSON_OBJECT_RE.finditer(text if isinstance(text, str) else ""):
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            continue
+        name = data.get("object") if isinstance(data, dict) else None
+        if isinstance(name, str) and name.strip():
+            position = str(data.get("position") or "").strip().lower()
+            return " ".join(name.split()), position if position in DETECTOR_POSITIONS else None
+    return None
+
+
 def _ParseBox(text) -> Optional[tuple]:
-    """Pierwsza poprawna ramka [x1, y1, x2, y2] w skali 0-1000 jako ułamki 0-1 (#98)."""
+    """Pierwsza poprawna ramka [x1, y1, x2, y2] w skali 0-1000 jako ułamki 0-1 (#98).
+
+    None, gdy w odpowiedzi nie ma żadnej ramki (obiektu nie ma). LocateFormatError, gdy
+    ramki są, ale żadna nie pasuje do skali 0-1000 (#108): piksele, ułamki 0-1, odwrócone
+    albo zerowe krawędzie.
+    """
+    found_any = False
     for match in _BOX_RE.finditer(text if isinstance(text, str) else ""):
-        x0, y0, x1, y1 = (float(value) / 1000 for value in match.groups())
-        if x0 < x1 <= 1 and y0 < y1 <= 1:
+        found_any = True
+        values = [float(value) for value in match.groups()]
+        if max(values) <= 1:  # ułamki 0-1: po podzieleniu przez 1000 byłby wycinek na kilka pikseli
+            continue
+        x0, y0, x1, y1 = (value / 1000 for value in values)
+        if x0 < x1 <= 1 and y0 < y1 <= 1 and min(x1 - x0, y1 - y0) >= _MIN_BOX_SIDE:
             return x0, y0, x1, y1
+    if found_any:
+        raise LocateFormatError(text)
     return None
 
 
@@ -322,7 +358,14 @@ class AgentFlow:
         response_timeout: float = DEFAULT_RESPONSE_TIMEOUT,
         stream_idle_timeout: float = DEFAULT_STREAM_IDLE_TIMEOUT,
         tool_timeout: float | None = None,
+        crop_locator: str = "model",
     ):
+        # #108: kto szuka ramki przy crop_image(object=...): 'model', 'detector' albo 'auto'.
+        # Domyślnie 'model', jak przed #108; aplikacja podaje wartość z ustawień (domyślnie 'auto').
+        if crop_locator not in CROP_LOCATORS:
+            raise ValueError(f"crop_locator musi być jednym z: {', '.join(CROP_LOCATORS)}")
+        self.crop_locator = crop_locator
+        self.detector = None  # ObjectDetector; leniwie shared_detector(), testy podstawiają atrapę
         if provider is not None and tool_handle is None:
             tool_handle = provider.ToolsHandle
         self.tools = tool_handle if tool_handle is not None else ToolHandle()
@@ -601,6 +644,8 @@ class AgentFlow:
         """Kontekst gotowy dla API; przy obrazach z zasadą wycinania w prompcie (#98)."""
         messages = list(self.context)
         if self._CanCropImages():
+            if self._UsesDetector():
+                self._Detector().preload()  # #108: w tle, zanim model poprosi o wycięcie
             if messages[0].get("role") == "system":
                 messages[0] = {
                     **messages[0],
@@ -610,20 +655,71 @@ class AgentFlow:
                 messages.insert(0, Contx.ContextHandle.Create(CROP_RULE))
         return list(self._ApiMessages(messages))
 
+    def _UsesDetector(self) -> bool:
+        """Czy ramki szuka osobny detektor (#108): 'detector' zawsze, 'auto' gdy jest zainstalowany."""
+        if self.crop_locator == "detector":
+            return True
+        return self.crop_locator == "auto" and not missing_dependencies()
+
+    def _Detector(self):
+        if self.detector is None:
+            self.detector = shared_detector()
+        return self.detector
 
     def LocateObject(self, attachment_id: str, description: str) -> Optional[tuple]:
-        """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98)."""
-        messages = self._ApiMessages([{"role": "user", "content": [
-            {"type": "attachment", "id": attachment_id},
-            {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
-        ]}])
-        base = {"messages": messages, "max_tokens": 300, "temperature": 0}
+        """Ramka opisanego obiektu jako ułamki 0-1 (x0, y0, x1, y1) albo None (#98, #108).
+
+        Szuka jej detektor albo model czatu, zależnie od ustawienia crop_locator. W trybie
+        'auto' błąd detektora (np. brak internetu przy pierwszym pobraniu) kończy się
+        pytaniem do modelu; w trybie 'detector' wraca do narzędzia jako błąd.
+        """
+        if self._UsesDetector():
+            try:
+                return self._LocateWithDetector(attachment_id, description)
+            except Exception as error:
+                if self.crop_locator == "detector":
+                    raise
+                Logger.printWarning(f"Detektor obiektów zawiódł ({type(error).__name__}) - pytam model.")
+        return self._LocateWithModel(attachment_id, description)
+
+    def _LocateWithDetector(self, attachment_id: str, description: str) -> Optional[tuple]:
+        scope = self.session_scope or {}
+        data = scope["attachment_store"].read_bytes(scope.get("chat_id"), attachment_id)
+        payload, _, _, _ = prepare_image(data)  # ten sam obraz co dla modelu: najdłuższy bok <= 2048
+        query, position = self._DetectorQuery(description)
+        return self._Detector().locate(payload, query, position)
+
+    def _DetectorQuery(self, description: str) -> tuple:
+        """Angielska nazwa obiektu i położenie z polskiego opisu (#108), osobnym zapytaniem bez obrazu.
+
+        Gdy model nie odda poprawnego JSON-a, detektor dostaje opis bez zmian.
+        """
+        prompt = DETECTOR_QUERY_PROMPT.format(description=description)
+        answer = self._AskNoTools([{"role": "user", "content": prompt}], max_tokens=100)
+        parsed = _ParseDetectorQuery(answer)
+        if parsed is None:
+            Logger.printWarning("Model nie podał angielskiej nazwy obiektu - detektor dostaje opis bez zmian.")
+            return description, None
+        return parsed
+
+    def _AskNoTools(self, messages: list, max_tokens: int) -> str:
+        """Krótkie zapytanie bez narzędzi i thinkingu, temperatura 0 (#98)."""
+        base = {"messages": messages, "max_tokens": max_tokens, "temperature": 0}
         try:
             response = self.ollama.ChatNoTools(
                 **base, extra_body={"think": False, "reasoning_effort": "none"})
         except Exception:
             response = self.ollama.ChatNoTools(**base)
-        return _ParseBox(response.choices[0].message.content)
+        return response.choices[0].message.content
+
+    def _LocateWithModel(self, attachment_id: str, description: str) -> Optional[tuple]:
+        """Pytamy ten sam model, ale bez historii, prompta agenta i narzędzi (#98): w środku
+        rozmowy zgadywał współrzędne, a na samo pytanie o ramkę odpowiada dokładnie."""
+        messages = self._ApiMessages([{"role": "user", "content": [
+            {"type": "attachment", "id": attachment_id},
+            {"type": "text", "text": LOCATE_PROMPT.format(description=description)},
+        ]}])
+        return _ParseBox(self._AskNoTools(messages, max_tokens=300))
 
 
     def _RunPreparedWithScope(self, prepared: PreparedToolCall, cancel: threading.Event) -> str:

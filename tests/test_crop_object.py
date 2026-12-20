@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import CropBenchmark as bench
 from core.AgentFlow import _ParseBox
 from core.Attachments import AttachmentStore
-from core.PromptBuilder import CROP_RULE
+from core.PromptBuilder import CROP_RULE, LocateFormatError
 from handlers.OllamaHandle import OllamaHandler
 from handlers.ToolHandle import ToolHandle, use_tool_session
 from tests.test_crop_benchmark import FakeProvider, image_bytes
@@ -26,13 +26,39 @@ FOUND = '```json\n{"bbox_2d": [250, 250, 500, 750]}\n```'
     ('[{"bbox_2d": [100.5, 0, 1000, 1000], "label": "pies"}]', (0.1005, 0, 1, 1)),
     ('{"bbox_2d": null}', None),
     ("Nie widzę psa.", None),
-    ("[500, 250, 250, 750]", None),   # odwrócona ramka
-    ("[250, 250, 1500, 750]", None),  # piksele zamiast skali 0-1000
+    ('{"bbox_2d": [null, null, null, null]}', None),  # tak qwen3.5 zgłaszał brak psa (C14)
+    ("[1500, 250, 1800, 750] albo [250, 250, 500, 750]", (0.25, 0.25, 0.5, 0.75)),  # pierwsza poprawna
     ("", None),
     (None, None),
 ])
 def test_parse_box(text, expected):
     assert _ParseBox(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "[500, 250, 250, 750]",                  # odwrócona ramka
+    "[250, 250, 1500, 750]",                 # piksele zamiast skali 0-1000 (qwen2.5vl)
+    "\n [0.39, 0.13, 0.87, 0.87]",           # ułamki 0-1 (moondream) - dawniej wycinek na kilka pikseli
+    '{"bbox_2d": [0, 0, 1, 1]}',
+    '{"bbox_2d": [500, 500, 503, 900]}',     # bok 0,3% obrazu
+])
+def test_parse_box_rejects_other_formats(text):
+    """#108: ramka jest, ale nie w skali 0-1000 - błąd zamiast „nie ma” albo śmieciowego wycinka."""
+    with pytest.raises(LocateFormatError):
+        _ParseBox(text)
+
+
+def test_crop_reports_unsupported_box_format(tmp_path):
+    store = AttachmentStore(tmp_path / "attachments")
+    source = store.save(image_bytes(), chat_id=CHAT)
+
+    def locate(*_):
+        raise LocateFormatError("[0.39, 0.13, 0.87, 0.87]")
+
+    with use_tool_session({"attachment_store": store, "chat_id": CHAT, "locate_object": locate}):
+        result = crop_image(source.id, object="pies")
+    assert result["success"] is False and "nieobsługiwanym formacie" in result["error"]
+    assert [a.id for a in store.list_for_chat(CHAT)] == [source.id]  # nic nie zapisano
 
 
 class ObjectProvider(FakeProvider):

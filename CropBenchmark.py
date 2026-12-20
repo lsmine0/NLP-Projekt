@@ -169,7 +169,7 @@ def evaluate(case, calls, source_id, sent_size):
 
 
 # ------------------------------------------------------------ uruchomienie
-def build_agent(model, endpoint, workspace, timeout, provider_factory=None):
+def build_agent(model, endpoint, workspace, timeout, provider_factory=None, locator="model"):
     from core.AgentAdapter import create_agent
     from core.ChatStore import SettingsStore
     from handlers.OllamaHandle import OllamaHandler
@@ -177,7 +177,8 @@ def build_agent(model, endpoint, workspace, timeout, provider_factory=None):
 
     # Domyślne ustawienia aplikacji, niezależne od data/settings.json danej osoby.
     settings = dict(SettingsStore(Path(workspace) / "settings.json").get())
-    settings.update(ollama_endpoint=endpoint, ollama_model=model, response_timeout=timeout)
+    # #108: domyślnie 'model', żeby wyniki dało się porównać z #85 i #98 (aplikacja ma 'auto').
+    settings.update(ollama_endpoint=endpoint, ollama_model=model, response_timeout=timeout, crop_locator=locator)
     tools = build_tools(workspace_dir=workspace,
                         policy_overrides={"crop_image": "allow", "resize_image": "allow"})
     if provider_factory is not None:
@@ -345,6 +346,8 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="Gdzie zapisać wycinki i podglądy (najlepiej poza repo).")
     parser.add_argument("--square", type=int, metavar="PX",
                         help="Wariant: zdjęcia dopełnione do kwadratu PX x PX (osobny raport).")
+    parser.add_argument("--locator", choices=("model", "detector", "auto"), default="model",
+                        help="Kto szuka ramki przy crop_image(object=...) (#108).")
     parser.add_argument("--draw-boxes", action="store_true", help="Tylko narysuj ramki wzorcowe, bez modelu.")
     args = parser.parse_args()
     if args.repeats < 1 or args.timeout <= 0 or (args.square is not None and args.square < 1):
@@ -373,16 +376,16 @@ def main():
 
     from core import Logger
     Logger.VERBOSE = 0
-    slug = re.sub(r"[^\w.-]+", "-", args.model) + variant
+    slug = re.sub(r"[^\w.-]+", "-", args.model) + variant + ("" if args.locator == "model" else f"_{args.locator}")
     artifacts = args.output_dir / slug if args.output_dir else None
     args.report_dir.mkdir(parents=True, exist_ok=True)
     target = args.report_dir / f"crop_{slug}"
     report = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": args.model,
-              "repeats": args.repeats, "square": args.square, "thresholds": {"iou_hit": IOU_HIT, "coverage_full": COVERAGE_FULL},
+              "locator": args.locator, "repeats": args.repeats, "square": args.square, "thresholds": {"iou_hit": IOU_HIT, "coverage_full": COVERAGE_FULL},
               "results": []}
 
     def factory(workspace):
-        return build_agent(args.model, args.endpoint, workspace, args.timeout)
+        return build_agent(args.model, args.endpoint, workspace, args.timeout, locator=args.locator)
 
     for case, data in cases:
         for repeat in range(1, args.repeats + 1):

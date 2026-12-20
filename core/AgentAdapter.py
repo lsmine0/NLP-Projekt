@@ -4,7 +4,7 @@ import re
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any, Iterator
 from core import Logger
-from core.AgentFlow import AgentFlow
+from core.AgentFlow import CROP_LOCATORS, AgentFlow
 from handlers.ContextHandle import ContextHandle
 from core.ModelProvider import ModelProvider, get_model_names
 from handlers.ToolHandle import ToolHandle
@@ -145,6 +145,7 @@ class OllamaAgent(AgentBase):
         tool_timeout: float | None = None,
         max_tool_calls: int | None = None,
         tool_char_limit: int | None = None,
+        crop_locator: str | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.model = model
@@ -169,6 +170,7 @@ class OllamaAgent(AgentBase):
             tool_timeout=tool_timeout,
             **({"max_tool_calls": max_tool_calls} if max_tool_calls is not None else {}),
             **({"tool_chars": tool_char_limit} if tool_char_limit is not None else {}),
+            **({"crop_locator": crop_locator} if crop_locator is not None else {}),
         )
         self.handler: ModelProvider = self.flow.ollama
         self.history: list[dict] = self.flow.context
@@ -595,6 +597,8 @@ def create_agent(
         limits["max_tool_calls"] = max(1, int(settings.get("max_tool_calls") or 15))
     if "tool_char_limit" in settings:
         limits["tool_char_limit"] = max(500, int(settings.get("tool_char_limit") or 2000))
+    if settings.get("crop_locator") in CROP_LOCATORS:  # #108
+        limits["crop_locator"] = settings["crop_locator"]
     return OllamaAgent(
         settings["ollama_endpoint"],
         settings["ollama_model"],

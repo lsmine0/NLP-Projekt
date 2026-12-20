@@ -26,6 +26,7 @@ from core import Logger
 from core import Attachments
 from core.Attachments import Attachment, AttachmentError, AttachmentStore
 from core.AgentAdapter import AgentBase, STTBase, TTSBase, create_agent, create_stt, create_tts
+from core.AgentFlow import CROP_LOCATORS
 from core.ChatStore import ChatStore, SettingsStore
 from core.RuntimeConfig import RuntimeConfig
 from core.Interactions import InteractionBroker
@@ -599,6 +600,9 @@ def put_settings(changes: dict, request: Request = None):
             return error("Limit znaków wyników narzędzi musi być liczbą 500..100000.")
         changes = dict(changes, tool_char_limit=chars)
 
+    if "crop_locator" in changes and changes["crop_locator"] not in CROP_LOCATORS:
+        return error("Lokalizator wycinania musi być jednym z: auto, model, detector.")
+
     for key, label in (
         ("response_timeout", "Timeout odpowiedzi"),
         ("stream_idle_timeout", "Timeout ciszy strumienia"),
@@ -751,6 +755,7 @@ def put_settings(changes: dict, request: Request = None):
                 "tool_timeout",
                 "max_tool_calls",
                 "tool_char_limit",
+                "crop_locator",
                 "reasoning",
             )
         )
