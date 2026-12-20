@@ -419,6 +419,7 @@ class SettingsStore:
             "tool_timeout": 10,
             "max_tool_calls": 15,
             "tool_char_limit": 2000,
+            "crop_locator": "auto",  # #108: kto szuka ramki przy wycinaniu: auto / model / detector
             "allowed_directories": [],
             "outside_read_policy": "ask",
             "model_backend": "auto",

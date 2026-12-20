@@ -57,6 +57,22 @@ LOCATE_PROMPT = (
 )
 
 
+# #108: detektor rozumie tylko angielskie frazy i nie zna „po lewej”. Model czatu (bez obrazu)
+# zamienia opis na angielski rzeczownik i osobno podaje położenie; ramkę wybiera potem kod.
+# Przykłady celowo spoza benchmarks/crop_cases.json, żeby nie podpowiadać wyników testu.
+DETECTOR_QUERY_PROMPT = (
+    "Opis obiektu do wycięcia ze zdjęcia: {description}\n"
+    "Zamień go na krótką angielską nazwę obiektu dla detektora obiektów i osobno podaj "
+    "położenie, jeśli opis je wskazuje: left, right, top, bottom, center albo largest; "
+    "inaczej null. Zachowaj cechy obiektu, np. kolor; pomiń tylko położenie i słowa typu "
+    "„cały”. Przykłady: "
+    "„butelka po prawej stronie” -> {{\"object\": \"bottle\", \"position\": \"right\"}}, "
+    "„cały niebieski plecak” -> {{\"object\": \"blue backpack\", \"position\": null}}. "
+    "Zwróć sam JSON."
+)
+DETECTOR_POSITIONS = ("left", "right", "top", "bottom", "center", "largest")
+
+
 class LocateFormatError(ValueError):
     """Model podał ramkę, ale nie w skali 0-1000 z LOCATE_PROMPT (#108).
 

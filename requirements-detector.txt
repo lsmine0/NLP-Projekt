@@ -1,0 +1,8 @@
+# --- Detektor obiektów do wycinania ze zdjęć (#108), opcjonalny ---
+# Bez tych pakietów obiektu szuka model czatu (ustawienie „kto szuka obiektu” = auto).
+# Na karcie NVIDIA zainstaluj torch w wersji CUDA, np.:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# Model (IDEA-Research/grounding-dino-tiny, ok. 0,7 GB) pobiera się z Hugging Face
+# przy pierwszym użyciu.
+torch>=2.4
+transformers>=4.51

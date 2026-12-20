@@ -1511,6 +1511,14 @@
                 <span>Limit znaków wyników narzędzi (500–100000)</span>
                 <input id="tool-char-limit" type="number" min="500" max="100000" step="250" value="2000">
             </label>
+            <label class="field">
+                <span>Wycinanie ze zdjęć: kto szuka obiektu</span>
+                <select id="crop-locator">
+                    <option value="auto">Automatycznie (detektor, jeśli zainstalowany)</option>
+                    <option value="detector">Detektor obiektów</option>
+                    <option value="model">Model czatu</option>
+                </select>
+            </label>
 
             <h3>Katalogi robocze</h3>
             <p class="settings-hint" id="workspace-path"></p>
@@ -3844,6 +3852,7 @@ chat.messages.forEach(({ role, content, attachments = [], tools = [] }) => rende
             $("tool-timeout").value = settings.tool_timeout ?? 10;
             $("max-tool-calls").value = settings.max_tool_calls ?? 15;
             $("tool-char-limit").value = settings.tool_char_limit ?? 2000;
+            $("crop-locator").value = settings.crop_locator || "auto";
             allowedDirectories = Array.isArray(settings.allowed_directories)
                 ? [...settings.allowed_directories]
                 : [];
@@ -4271,6 +4280,7 @@ const changes = {
     tool_timeout: parseFloat($("tool-timeout").value) || 10,
     max_tool_calls: Math.max(1, parseInt($("max-tool-calls").value, 10) || 15),
     tool_char_limit: Math.max(500, parseInt($("tool-char-limit").value, 10) || 2000),
+    crop_locator: $("crop-locator").value,
 
                 tts_enabled: $("tts-enabled").checked,
                 stt_auto_send: $("stt-auto-send").checked,
