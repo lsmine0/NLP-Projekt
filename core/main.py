@@ -130,6 +130,9 @@ class AppRuntime:
         if self._closed:
             return
         self._closed = True
+        text_search_index = getattr(self.tool_handle, "text_search_index", None)
+        if text_search_index is not None:
+            text_search_index.close()
         for provider in {id(p): p for p in [self.provider, *self.providers]}.values():
             close = getattr(provider, "close", None)
             if callable(close):
@@ -237,7 +240,30 @@ def _protected_tool_paths(
         config.data_dir / "logs",
         config.data_dir / "chats",
         config.data_dir / "attachments",
+        config.data_dir / "text-index",
     ]
+
+
+def _start_text_search_index(tool_handle: ToolHandle, config: RuntimeConfig,
+                             settings_store: SettingsStore) -> None:
+    if not any(item["function"]["name"] == "search_in_files"
+               for item in tool_handle.get_tools_list()):
+        return
+    from tools.FileTools import TextSearchIndex, valid_text_index_root
+
+    saved = settings_store.get().get("text_index_roots")
+    if saved is not None and (
+        not isinstance(saved, list)
+        or not all(isinstance(item, str) and valid_text_index_root(item) for item in saved)
+    ):
+        Logger.printWarning("Nieprawidłowa lista dysków indeksowania; wybierz dyski ponownie.")
+        saved = None
+    roots = None if saved is None else [Path(item) for item in saved]
+    index = TextSearchIndex(roots, config.data_dir / "text-index" / "index.sqlite3",
+                            tool_handle.protected_paths)
+    tool_handle.text_search_index = index
+    if roots:
+        index.start()
 
 
 def _parse_config_value(key: str, raw_val: str) -> Any:
@@ -564,7 +590,7 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
             ),
         )
 
-    return AppRuntime(
+    runtime = AppRuntime(
         settings_store=settings_store, chat_store=chat_store, tool_handle=tool_handle,
         provider=provider, stt=stt, tts=tts, agent_factory=agent_factory,
         audio_enabled=not args.no_audio, config=config, provider_factory=provider_factory,
@@ -579,6 +605,8 @@ def build_runtime(args: argparse.Namespace) -> AppRuntime:
         application_registry=application_registry,
         _api_key_state=api_key_state,
     )
+    _start_text_search_index(tool_handle, config, settings_store)
+    return runtime
 
 
 def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
@@ -664,7 +692,7 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                 interaction_broker=interaction_broker,
                 audit_log=audit_log,
             )
-        return AppRuntime(settings_store=settings_store, chat_store=chat_store,
+        runtime = AppRuntime(settings_store=settings_store, chat_store=chat_store,
                           tool_handle=tools, provider=primary, stt=stt, tts=tts,
                           agent_factory=agent_factory, audio_enabled=False,
                           attachment_store=attachment_store,
@@ -676,6 +704,8 @@ def build_api_runtime(config=None, *, provider_factory=None, tool_factory=None):
                           mcp_clients=[mcp_handle] if mcp_handle is not None else [],
                           mcp_handle=mcp_handle,
                           _api_key_state=api_key_state)
+        _start_text_search_index(tools, config, settings_store)
+        return runtime
     except Exception:
         if application_registry is not None:
             application_registry.close()

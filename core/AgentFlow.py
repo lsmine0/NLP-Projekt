@@ -761,6 +761,7 @@ class AgentFlow:
         matches = result.get("matches")
         if not isinstance(matches, list):
             return None
+
         searched_files = result.get("searched_files_count", 0)
         if not matches:
             answer = (

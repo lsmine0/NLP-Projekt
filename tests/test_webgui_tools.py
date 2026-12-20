@@ -1,7 +1,10 @@
 import json
+import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +12,13 @@ from fastapi.testclient import TestClient
 from core.WebGui import create_app
 from core.main import build_api_runtime
 from core.RuntimeConfig import RuntimeConfig
+from tools.FileTools import TextSearchIndex, search_in_files
+
+
+@pytest.fixture(autouse=True)
+def isolate_text_index_root(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.FileTools.available_text_index_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr("tools.FileTools.valid_text_index_root", lambda root: root == str(tmp_path))
 
 
 class FakeProvider:
@@ -143,6 +153,372 @@ def test_tools_endpoint_exposes_risk_and_policy(tmp_path):
             assert tools["ask_user"]["kind"] == "user_question"
     finally:
         runtime.close()
+
+
+def test_text_index_status_endpoint(tmp_path):
+    (tmp_path / "note.txt").write_text("needle", encoding="utf-8")
+    (tmp_path / "other.txt").write_text("other", encoding="utf-8")
+    paused = threading.Event()
+    resume = threading.Event()
+    runtime = None
+    update_progress = TextSearchIndex.progress
+    before_scan = datetime.now(timezone.utc).replace(microsecond=0)
+
+    def pause_progress(index, processed, total, started):
+        update_progress(index, processed, total, started)
+        if processed == 1:
+            paused.set()
+            resume.wait(10)
+
+    try:
+        with patch.object(TextSearchIndex, "progress", new=pause_progress):
+            app, runtime = setup(tmp_path)
+            index = runtime.tool_handle.text_search_index
+            with TestClient(app) as client:
+                assert client.get("/api/text-search/index-status").json()["state"] == "not_configured"
+                assert not (tmp_path / "data" / "text-index").exists()
+                assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+                assert paused.wait(10)
+                status = client.get("/api/text-search/index-status").json()
+                assert status["state"] == "indexing"
+                assert status["last_indexed_at"] == {}
+                assert status["processed"] == 1
+                assert status["total"] >= 2
+                assert status["eta_seconds"] >= 0
+                resume.set()
+                deadline = time.monotonic() + 10
+                while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                status = client.get("/api/text-search/index-status").json()
+                assert status["state"] == "ready"
+                assert status["indexed_files"] >= 1
+                assert status["size_bytes"] >= index.database.stat().st_size > 0
+                assert status["processed"] == status["total"]
+                assert status["eta_seconds"] == 0
+                completed_at = datetime.fromisoformat(status["last_indexed_at"][str(tmp_path)])
+                assert before_scan <= completed_at <= datetime.now(timezone.utc)
+                assert client.post("/api/text-search/legacy", json={"trust": True}).status_code == 409
+    finally:
+        resume.set()
+        if runtime is not None:
+            runtime.close()
+
+
+def test_text_index_runs_without_semantic_search(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("needle", encoding="utf-8")
+    semantic_db = tmp_path / "data" / "text-index" / "semantic.sqlite3"
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            status = client.get("/api/text-search/index-status").json()
+            assert status["state"] == "ready"
+            assert "semantic" not in status
+            assert client.post("/api/text-search/semantic/retry").status_code == 404
+            assert client.post("/api/text-search/semantic/rebuild").status_code == 404
+            result = search_in_files(str(note), "needle", _index=index)
+            assert result["matches_count"] == 1
+            assert result["matches"][0]["line"] == "needle"
+            assert not semantic_db.exists()
+    finally:
+        runtime.close()
+
+
+def test_existing_text_index_has_unknown_scan_date_without_reindexing(tmp_path):
+    (tmp_path / "note.txt").write_text("needle", encoding="utf-8")
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert index.status()["state"] == "ready"
+            database = index.database
+    finally:
+        runtime.close()
+
+    with sqlite3.connect(database) as db:
+        db.execute("ALTER TABLE index_roots RENAME TO old_index_roots")
+        db.execute("CREATE TABLE index_roots (root TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO index_roots(root) SELECT root FROM old_index_roots")
+        db.execute("DROP TABLE old_index_roots")
+
+    with patch("tools.FileTools.search_in_files", wraps=search_in_files) as search:
+        app, runtime = setup(tmp_path)
+        try:
+            with TestClient(app) as client:
+                deadline = time.monotonic() + 10
+                status = client.get("/api/text-search/index-status").json()
+                while status["state"] == "indexing" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    status = client.get("/api/text-search/index-status").json()
+                assert status["state"] == "ready"
+                assert status["last_indexed_at"] == {str(tmp_path): None}
+                search.assert_not_called()
+        finally:
+            runtime.close()
+
+
+def test_text_index_drive_selection_persists_and_can_be_changed(tmp_path, monkeypatch):
+    first = tmp_path / "drive-a"
+    second = tmp_path / "drive-b"
+    first.mkdir()
+    second.mkdir()
+    (first / "one.txt").write_text("first", encoding="utf-8")
+    (second / "two.txt").write_text("second", encoding="utf-8")
+    drives = [str(first), str(second)]
+    monkeypatch.setattr("tools.FileTools.available_text_index_roots", lambda: drives)
+    monkeypatch.setattr("tools.FileTools.valid_text_index_root", lambda root: root in drives)
+
+    def wait_ready(index):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = index.status()
+            assert status["state"] != "error", status
+            if status["state"] == "ready":
+                return status
+            time.sleep(0.01)
+        pytest.fail(f"Index did not finish: {index.status()}")
+
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/text-search/drives").json() == {
+                "available": drives, "selected": [], "configured": False,
+            }
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 400
+            assert client.put("/api/settings", json={"text_index_roots": drives}).status_code == 400
+            assert client.put("/api/text-search/drives", json={"roots": drives}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            initial = wait_ready(index)
+            assert initial["indexed_files"] == 2
+            assert set(initial["last_indexed_at"]) == set(drives)
+            second_completed_at = initial["last_indexed_at"][str(second)]
+            assert client.put("/api/text-search/drives", json={"roots": [str(second)]}).status_code == 200
+            status = wait_ready(index)
+            assert status["roots"] == [str(second)]
+            assert status["indexed_files"] == 1
+            assert status["last_indexed_at"] == {str(second): second_completed_at}
+    finally:
+        runtime.close()
+
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/text-search/drives").json()["selected"] == [str(second)]
+            status = wait_ready(runtime.tool_handle.text_search_index)
+            assert status["indexed_files"] == 1
+            assert status["last_indexed_at"] == {str(second): second_completed_at}
+            assert client.put("/api/text-search/drives", json={"roots": []}).status_code == 200
+            assert client.get("/api/text-search/index-status").json()["state"] == "disabled"
+    finally:
+        runtime.close()
+
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/text-search/drives").json()["configured"] is True
+            assert client.get("/api/text-search/index-status").json()["state"] == "disabled"
+            assert runtime.tool_handle.text_search_index._thread is None
+    finally:
+        runtime.close()
+
+
+def test_rebuild_reindexes_unchanged_files(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("needle", encoding="utf-8")
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert index.status()["state"] == "ready"
+            with index._lock:
+                index._connection.execute(
+                    "UPDATE contents SET text = 'outdated' WHERE rowid = "
+                    "(SELECT id FROM files WHERE path = ?)", (str(note),)
+                )
+                index._connection.commit()
+            assert search_in_files(str(note), "needle", _index=index)["matches_count"] == 0
+
+            response = client.put(
+                "/api/text-search/drives", json={"roots": [str(tmp_path)], "rebuild": True}
+            )
+            assert response.status_code == 200
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert index.status()["state"] == "ready"
+            assert search_in_files(str(note), "needle", _index=index)["matches_count"] == 1
+            assert index.status()["last_indexed_at"][str(tmp_path)] is not None
+    finally:
+        runtime.close()
+
+
+def test_stopped_rebuild_remains_unready_across_restart(tmp_path):
+    note = tmp_path / "note.txt"
+    note.write_text("needle", encoding="utf-8")
+    app, runtime = setup(tmp_path)
+    entered, resume = threading.Event(), threading.Event()
+    original_progress = TextSearchIndex.progress
+
+    def pause_progress(index, processed, total, started):
+        original_progress(index, processed, total, started)
+        if processed == 1 and not entered.is_set():
+            entered.set()
+            resume.wait(10)
+
+    try:
+        with TestClient(app) as client:
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert index.status()["state"] == "ready"
+            assert client.post("/api/text-search/stop").status_code == 409
+            previous_date = "2001-02-03T04:05:06+00:00"
+            with index._lock:
+                index._connection.execute(
+                    "UPDATE index_roots SET completed_at = ? WHERE root = ?", (previous_date, str(tmp_path))
+                )
+                index._connection.commit()
+                index._completed_at[str(tmp_path)] = previous_date
+
+            with patch.object(TextSearchIndex, "progress", new=pause_progress):
+                assert client.put(
+                    "/api/text-search/drives", json={"roots": [str(tmp_path)], "rebuild": True}
+                ).status_code == 200
+                assert entered.wait(10)
+                assert client.post("/api/text-search/stop").status_code == 200
+                assert index.status()["state"] == "stopping"
+                assert not index.covers(tmp_path)
+                with index._lock:
+                    assert index._connection.execute(
+                        "SELECT value FROM index_metadata WHERE key = 'stopped'"
+                    ).fetchone() == ("1",)
+                resume.set()
+                deadline = time.monotonic() + 10
+                while index.status()["state"] == "stopping" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert index.status()["state"] == "stopped"
+                assert index.status()["last_indexed_at"] == {str(tmp_path): previous_date}
+    finally:
+        resume.set()
+        runtime.close()
+
+    with patch("tools.FileTools.search_in_files", wraps=search_in_files) as search:
+        app, runtime = setup(tmp_path)
+        try:
+            with TestClient(app) as client:
+                index = runtime.tool_handle.text_search_index
+                deadline = time.monotonic() + 10
+                while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert index.status()["state"] == "stopped"
+                assert index.status()["last_indexed_at"] == {str(tmp_path): previous_date}
+                assert not index.covers(tmp_path)
+                search.assert_not_called()
+                assert client.put(
+                    "/api/text-search/drives", json={"roots": [str(tmp_path)], "rebuild": True}
+                ).status_code == 200
+                deadline = time.monotonic() + 10
+                while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert index.status()["state"] == "ready"
+                assert index.status()["last_indexed_at"][str(tmp_path)] != previous_date
+                assert index.covers(tmp_path)
+        finally:
+            runtime.close()
+
+
+def test_text_index_legacy_confirmation_endpoint(tmp_path):
+    (tmp_path / "note.txt").write_text("content", encoding="utf-8")
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            assert client.put("/api/text-search/drives", json={"roots": [str(tmp_path)]}).status_code == 200
+            index = runtime.tool_handle.text_search_index
+            deadline = time.monotonic() + 10
+            while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert index.status()["state"] == "ready"
+            database = index.database
+    finally:
+        runtime.close()
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TABLE index_roots")
+        db.execute("DROP TABLE index_metadata")
+
+    app, runtime = setup(tmp_path)
+    try:
+        with TestClient(app) as client:
+            deadline = time.monotonic() + 10
+            while client.get("/api/text-search/index-status").json()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert client.get("/api/text-search/index-status").json()["state"] == "legacy_confirmation"
+            assert client.post("/api/text-search/legacy", json={"trust": True}).status_code == 200
+            deadline = time.monotonic() + 10
+            while client.get("/api/text-search/index-status").json()["state"] == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            status = client.get("/api/text-search/index-status").json()
+            assert status["state"] == "ready"
+            assert status["last_indexed_at"] == {str(tmp_path): None}
+    finally:
+        runtime.close()
+
+
+def test_text_index_changes_selection_during_scan(tmp_path, monkeypatch):
+    first = tmp_path / "drive-a"
+    second = tmp_path / "drive-b"
+    first.mkdir()
+    second.mkdir()
+    (first / "one.txt").write_text("first", encoding="utf-8")
+    (second / "two.txt").write_text("second", encoding="utf-8")
+    drives = [str(first), str(second)]
+    monkeypatch.setattr("tools.FileTools.available_text_index_roots", lambda: drives)
+    monkeypatch.setattr("tools.FileTools.valid_text_index_root", lambda root: root in drives)
+    paused = threading.Event()
+    resume = threading.Event()
+    original_progress = TextSearchIndex.progress
+    runtime = None
+
+    def pause_first(index, processed, total, started):
+        original_progress(index, processed, total, started)
+        if index.status()["path"] == str(first) and processed == 0:
+            paused.set()
+            resume.wait(10)
+
+    try:
+        with patch.object(TextSearchIndex, "progress", new=pause_first):
+            app, runtime = setup(tmp_path)
+            with TestClient(app) as client:
+                assert client.put("/api/text-search/drives", json={"roots": [str(first)]}).status_code == 200
+                assert paused.wait(10)
+                assert client.put("/api/text-search/drives", json={"roots": [str(second)]}).status_code == 200
+                resume.set()
+                index = runtime.tool_handle.text_search_index
+                deadline = time.monotonic() + 10
+                while index.status()["state"] == "indexing" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                status = index.status()
+                assert status["state"] == "ready", status
+                assert status["roots"] == [str(second)]
+                assert status["indexed_files"] == 1
+    finally:
+        resume.set()
+        if runtime is not None:
+            runtime.close()
 
 
 def test_policy_endpoint_validates_and_applies(tmp_path):

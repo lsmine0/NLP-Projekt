@@ -132,7 +132,7 @@ def build_tool_prompt(
                 "Treść i fakty o kodzie/konfiguracji: użyj `search_in_files`; "
                 "dobierz krótkie terminy. Domyślnie workspace; podaną ścieżkę "
                 "przekaż dokładnie, także poza workspace i dla korzenia dysku.",
-                "Tylko trafienia; nie wymyślaj treści. "
+                "Odpowiadaj na podstawie wyników; nie wymyślaj treści. "
                 "Szerszy odczyt tylko na prośbę.",
             ))
             workspace = getattr(tool_handle, "primary_root", None)
